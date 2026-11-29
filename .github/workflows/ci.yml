@@ -39,7 +39,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        run: pip install -r base/pi/requirements.txt -r base/jetson/requirements.txt scipy pytest ruff  # scipy: the arm's IK
+        run: pip install -r base/pi/requirements.txt -r base/jetson/requirements.txt scipy pytest hypothesis ruff  # scipy: the arm's IK; hypothesis: the *_properties.py and test_firmware_link.py tests
       - name: One quote style (ruff.toml)
         run: python -m ruff check .
       - name: base/pi
