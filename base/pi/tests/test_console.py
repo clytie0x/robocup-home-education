@@ -20,6 +20,9 @@ import console  # noqa: E402
 import job_guard  # noqa: E402
 
 P = {"max_speed": 0.12}
+# s between serve_forever's looks for shutdown(). Its default, 0.5 s, made every tearDown wait up to half a
+# second; a request is answered at once either way. test_mission and test_console_control use it too.
+SERVER_POLL = 0.01
 SLEEP = [sys.executable, "-c", "import time; print('job up', flush=True); time.sleep(30)"]
 HEART = "import sys, time\nwhile True:\n    open(sys.argv[1], 'a').write('.')\n    time.sleep(0.05)\n"
 # a job that ignores the polite stops and has a child of its own (as safe_run has run_follow)
@@ -558,7 +561,7 @@ class HttpTest(unittest.TestCase):
         self.console = console.Console(P, devices, self.jobs, FakeJetson(), run_url="http://127.0.0.1:9",
                                        pin="2468", log_root=Path(self.tmp.name))
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), console.handler_for(self.console))
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(SERVER_POLL,), daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.server.server_address[1]
 
     def tearDown(self):
@@ -768,7 +771,7 @@ class FakeRun:
                 self.end_headers()
                 self.wfile.write(body)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(SERVER_POLL,), daemon=True).start()
         self.url = "http://127.0.0.1:%d" % self.server.server_address[1]
 
     def close(self):

@@ -20,6 +20,9 @@ import remote  # noqa: E402
 DRY = {"drive": False, "speed": 0.08, "minutes": 10}
 DRIVE = {"drive": True, "speed": 0.12, "minutes": 5}
 BASH = shutil.which("bash")
+# s between serve_forever's looks for shutdown(). Its default, 0.5 s, made every cleanup wait up to half a
+# second; a request is answered at once either way.
+SERVER_POLL = 0.01
 
 
 class Scripts(unittest.TestCase):
@@ -137,7 +140,7 @@ class ApiTest(unittest.TestCase):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), None)
         self.port = self.server.server_address[1]
         self.server.RequestHandlerClass = app_module.handler_for(self.app, self.port)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(SERVER_POLL,), daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 

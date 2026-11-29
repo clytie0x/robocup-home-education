@@ -110,8 +110,10 @@ class JetsonLink:
     """
 
     def __init__(self, host, port, hfov_deg, encode=_encode_jpeg, reply_timeout=2.0, clock=time.monotonic,
-                 connect=socket.create_connection, retry_primary=RETRY_PRIMARY_S):
+                 connect=socket.create_connection, retry_primary=RETRY_PRIMARY_S, retry=1.0):
+        """retry: s from a lost link to the next connect. A test passes less, so that it need not wait a second."""
         self._hosts = [host] if isinstance(host, str) else list(host)
+        self._retry = retry
         self._port, self._hfov = port, hfov_deg
         self._connect = connect
         self._retry_primary = retry_primary
@@ -180,7 +182,7 @@ class JetsonLink:
                 if self._sock is not None:
                     self._sock.close()
                 self._sock = self.host = None
-            self._stop.wait(1.0)  # reconnect every second
+            self._stop.wait(self._retry)  # reconnect every retry s (a second on the robot)
 
     def _open_first(self):
         """Connect to the first host that answers, in priority order, bad hosts last; raises the last error."""

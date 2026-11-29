@@ -123,8 +123,11 @@ def map_pixels(data, width, height):
 class SlamServer:
     """One Pi at a time (a new connection replaces the old one). Hands each record to on_record."""
 
-    def __init__(self, on_record, host="0.0.0.0", port=ports.SLAM, idle=5.0):
+    def __init__(self, on_record, host="0.0.0.0", port=ports.SLAM, idle=5.0, poll=0.2):
+        """poll: s a waiting accept or read lasts before it looks at stop() again, so stop() can take that long. A
+        test passes less."""
         self._on_record = on_record
+        self._poll = poll
         self._idle = idle
         self._current = None
         self._send_lock = threading.Lock()
@@ -133,7 +136,7 @@ class SlamServer:
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._listener.bind((host, port))
         self._listener.listen(2)
-        self._listener.settimeout(0.2)
+        self._listener.settimeout(poll)
         self.port = self._listener.getsockname()[1]
         self._threads = []
         self.bad = 0  # records that failed to convert
@@ -169,7 +172,7 @@ class SlamServer:
                 conn, _ = self._listener.accept()
             except socket.timeout:
                 continue
-            conn.settimeout(0.2)
+            conn.settimeout(self._poll)
             with self._send_lock:
                 old, self._current = self._current, conn
             if old is not None:

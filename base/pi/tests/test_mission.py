@@ -9,13 +9,16 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 import unittest
+from unittest import mock
 
 import console
-from test_console import FakeJobs, P
+from test_console import SERVER_POLL, FakeJobs, P
 from test_console_control import FakeAgent, FakeRun
 
 
 class MissionTest(unittest.TestCase):
+    TICK = 0.5  # s between two rounds of the console's mission loop, as on the robot (RelayTest asks for less)
+
     def setUp(self):
         self.tmp_obj = tempfile.TemporaryDirectory()
         self.tmp = Path(self.tmp_obj.name)
@@ -26,9 +29,9 @@ class MissionTest(unittest.TestCase):
         jetson.act = lambda action, name=None: self.acts.append((action, name)) or (200, {})
         self.run = FakeRun()
         self.console = console.Console(P, console.Devices(P), self.jobs, jetson, fetch=self.run,
-                                       pin="2468", log_root=self.tmp)
+                                       pin="2468", log_root=self.tmp, mission_tick=self.TICK)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), console.handler_for(self.console))
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(SERVER_POLL,), daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.server.server_address[1]
 
     def tearDown(self):
@@ -216,11 +219,19 @@ class RelayTest(unittest.TestCase):
     """The console's half of the Jetson flow relay: speech in, say out, the lease; the arm's answer and the bag task's
     progress fed back to the executive."""
 
+    # The two loops these tests wait on, five times as fast as on the robot (0.5 s and console.FLOW_POLL 0.25 s
+    # there): the waits below count their rounds, so the tests check the same and only take less time.
+    TICK = 0.1  # s, the mission loop: the task clock and run_follow's status
+    FLOW_POLL = 0.05  # s, the voice thread: the say lines out, what the parked flow heard in
+
     setUp_console = MissionTest.setUp
     tearDown = MissionTest.tearDown
     request, start, mission = MissionTest.request, MissionTest.start, MissionTest.mission
 
     def setUp(self):
+        poll = mock.patch.object(console, "FLOW_POLL", self.FLOW_POLL)
+        poll.start()
+        self.addCleanup(poll.stop)
         self.setUp_console()
         self.flow = FlowAgent()
         self.console.jetson.fetch = self.flow
@@ -228,6 +239,9 @@ class RelayTest(unittest.TestCase):
         self.events = []
         on_event = self.console.mission.on_event
         self.console.mission.on_event = lambda ev, now: self.events.append(ev) or on_event(ev, now)
+        self.rounds_done = 0  # of the mission loop while a run is on: each calls on_tick, then reads the status
+        on_tick = self.console.mission.on_tick
+        self.console.mission.on_tick = lambda now: setattr(self, "rounds_done", self.rounds_done + 1) or on_tick(now)
 
     def wait_until(self, test, why, timeout=4.0):
         deadline = time.monotonic() + timeout
@@ -236,7 +250,18 @@ class RelayTest(unittest.TestCase):
             if value:
                 return value
             time.sleep(0.02)
-        self.fail("not within %.0f s: %s" % (timeout, why))
+        self.fail("not within %.1f s: %s" % (timeout, why))
+
+    def more_rounds(self, n):
+        """Wait until the mission loop has gone round n more times, each round with its status read acted on (the
+        next round starts only after that). Instead of a sleep of n rounds, which a busy CPU can make too short."""
+        start = self.rounds_done
+        self.wait_until(lambda: self.rounds_done >= start + n + 1, "%d more rounds of the mission loop" % n)
+
+    def quiet_while(self):
+        """Three rounds of the voice thread, one and a half of the mission loop, for a check that nothing more is
+        asked meanwhile (0.6 s before: 2.4 voice rounds of 0.25 s)."""
+        time.sleep(3 * self.FLOW_POLL)
 
     def state(self):
         return self.console.mission.state
@@ -279,7 +304,7 @@ class RelayTest(unittest.TestCase):
         self.start()
         self.assertEqual([(path, body) for path, body, _ in self.flow.calls],
                          [("/flow", {"cmd": "own", "ttl": console.FLOW_LEASE}), ("/stop", {"name": "flow"})])
-        time.sleep(0.6)
+        self.quiet_while()
         self.assertEqual(len(self.flow.calls), 2)
         self.assertEqual(self.logged("voice_relay_off"), 1)
 
@@ -288,7 +313,7 @@ class RelayTest(unittest.TestCase):
                                                      "mission": "follow_only"}, pin="2468")
         self.assertEqual(code, 200, raw)
         self.assertEqual([(path, body) for path, body, _ in self.flow.calls], [("/stop", {"name": "flow"})])
-        time.sleep(0.6)
+        self.quiet_while()
         self.assertEqual(len(self.flow.calls), 1)
         self.assertEqual(self.logged("voice_relay_off"), 1)
 
@@ -322,7 +347,7 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.wait_until(lambda: self.flow.sent("release"), "release")
         reads = len(self.flow.sent("heard"))
-        time.sleep(0.6)
+        self.quiet_while()
         self.assertEqual(len(self.flow.sent("release")), 1)
         self.assertEqual(len(self.flow.sent("heard")), reads)
         self.assertEqual(self.flow.says()[-1], "STOP was pressed. Motion has stopped.")
@@ -332,7 +357,7 @@ class RelayTest(unittest.TestCase):
         self.wait_until(lambda: self.flow.sent("heard"), "a first read")
         self.jobs.running = None
         self.wait_until(lambda: self.flow.sent("release"), "release")
-        time.sleep(0.6)
+        self.quiet_while()
         self.assertEqual(len(self.flow.sent("release")), 1)
 
     def test_a_reached_bag_is_picked_brought_back_and_dropped(self):
@@ -344,7 +369,7 @@ class RelayTest(unittest.TestCase):
         self.assertTrue(self.console.mission.carrying)
         # the state changes first, then the arm job's thread sends go_back (40 runs under load: 2 read "bag" here)
         self.wait_until(lambda: self.run.commands[-1:] == ["return"], "the return command sent")
-        time.sleep(1.2)  # more status reads of the same bag task
+        self.more_rounds(3)  # more status reads of the same bag task
         self.assertEqual([e for e in self.events if e.startswith("bag_")],
                          ["bag_chosen|LEFT|I see the bag on the left.", "bag_reached|OK|0.310,0.020,top=0.200"])
         self.assertEqual(self.flow.says().count("I see the bag on the left."), 1)
@@ -374,7 +399,7 @@ class RelayTest(unittest.TestCase):
         self.wait_until(lambda: "Here is your bag." in self.flow.says(), "the last line said")
         self.assertIn("I am back at the start.", self.flow.says())
         self.wait_until(lambda: self.flow.sent("release"), "release at DONE")
-        time.sleep(0.6)
+        self.quiet_while()
         self.assertEqual(len(self.flow.sent("release")), 1)
 
     def test_the_car_is_stored_from_the_runs_believed_pose(self):
@@ -383,7 +408,7 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(status["pose"], [4.0, 1.5, 0.4])
         self.start()
         self.run.record = {"phase": "follow", "believed": [4.0, 1.5, 0.4]}
-        time.sleep(0.6)  # one status read
+        self.more_rounds(1)  # one status read
         for path, key, value in (("hear", "text", "follow me"), ("event", "event", "locked"), ("hear", "text", "stop"),
                                  ("hear", "text", "yes")):
             code, raw = self.request("/api/mission/" + path, {key: value}, pin="2468")
@@ -447,7 +472,7 @@ class RelayTest(unittest.TestCase):
                            "said": [[1, hri.WAIT_TEXT], [2, hri.RETURN_TEXT]]}
         self.wait_until(lambda: self.state() == "FOLLOWING", "FOLLOWING")
         self.wait_until(lambda: hri.WAIT_TEXT in self.flow.says(), "the brain's line said")
-        time.sleep(1.2)  # more reads of the same record
+        self.more_rounds(3)  # more reads of the same record
         self.assertEqual(self.flow.says().count(hri.WAIT_TEXT), 1)
         self.assertNotIn(hri.RETURN_TEXT, self.flow.says())  # the executive says that one itself
         self.run.record = {"phase": "follow", "locked": False, "mode": "search",
@@ -507,8 +532,7 @@ class RelayTest(unittest.TestCase):
         self.reach_bag()
         self.wait_until(self.arm_posts, "the pick sent")
         ticks.clear()
-        time.sleep(1.3)
-        self.assertGreaterEqual(len(ticks), 2)
+        self.wait_until(lambda: len(ticks) >= 2, "two rounds while the pick waits", timeout=1.3)  # as long as before
         self.assertEqual(self.state(), "PICKING")
         self.flow.gate.set()
         self.wait_until(lambda: self.state() == "RETURNING", "RETURNING once the arm answered")

@@ -13,6 +13,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import slam_bridge  # noqa: E402
 
+# s the server's accept and reads wait before they look at stop() again: its stop() then takes at most this
+# long (its own 0.2 s made every test wait that)
+SERVER_POLL = 0.01
+
 
 def ring(count=400, meters=2.0):
     """One revolution as the Pi saves it: (degrees, metres), 0 = ahead, positive left."""
@@ -118,7 +122,7 @@ class PngTests(unittest.TestCase):
 class ServerTests(unittest.TestCase):
     def setUp(self):
         self.records = []
-        self.server = slam_bridge.SlamServer(self.on_record, "127.0.0.1", 0, idle=1.0)
+        self.server = slam_bridge.SlamServer(self.on_record, "127.0.0.1", 0, idle=1.0, poll=SERVER_POLL)
         self.server.start()
         self.addCleanup(self.server.stop)
 
