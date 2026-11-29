@@ -64,6 +64,20 @@ jobs:
         working-directory: voice/voice_assistant
         run: python -m pytest -q
 
+  # CBMC proofs of the firmware's safety rules (base/firmware/proofs/README.md): the proofs, their canaries,
+  # 15 planted bugs each proof must catch, and samples of the two float lemmas not proved yet. About 2 min.
+  firmware-proofs:
+    runs-on: ubuntu-24.04  # its universe has cbmc 5.95, the version the proofs were written with
+    defaults:
+      run:
+        working-directory: base/firmware
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: sudo apt-get update -q && sudo apt-get install -y -q cbmc
+      - name: Proofs
+        run: make proofs
+
   # MuJoCo bag-grasp sim. CPU torch only. The tests are a nominal grasp plus toy PPO/SAC.
   rl-grasp:
     runs-on: ubuntu-latest

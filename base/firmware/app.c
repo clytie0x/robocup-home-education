@@ -17,13 +17,21 @@ static const char VERSION_REPLY[] = "Vversion:" FIRMWARE_VERSION ",build:" BUILD
 /* M<vvv># not received yet: no limit beyond p.vmax. */
 #define NO_SPEED_LIMIT 9.99f
 
-/* Running counts with the wiring signs applied, so forward is positive on both wheels. */
+/* Running counts with the wiring signs applied, so forward is positive on both wheels.
+ * The running count wraps after 2^31 counts (26 km), and every user subtracts in uint32_t, so
+ * the sign is applied in uint32_t too: -1 * INT32_MIN in int32_t is undefined behaviour in C,
+ * in uint32_t it wraps like the rest (found by proofs/app_init.c). */
+static int32_t with_sign(int sign, int32_t count)
+{
+    return (int32_t)((uint32_t)sign * (uint32_t)count);
+}
+
 static void read_counts(int32_t counts[2])
 {
     int32_t left, right;
     board_read_counts(&left, &right);
-    counts[WHEEL_LEFT] = LEFT_ENCODER_SIGN * left;
-    counts[WHEEL_RIGHT] = RIGHT_ENCODER_SIGN * right;
+    counts[WHEEL_LEFT] = with_sign(LEFT_ENCODER_SIGN, left);
+    counts[WHEEL_RIGHT] = with_sign(RIGHT_ENCODER_SIGN, right);
 }
 
 static float meters_per_count(const app *a, int wheel)
