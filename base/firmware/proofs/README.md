@@ -72,8 +72,8 @@ The rules proved for every step:
 - **Two float lemmas are not proved yet.** `app_tick.c` uses `body_to_wheels` and `ramp_wheels`
   through their contracts in `contracts.h`. The proofs that the real functions keep those contracts
   (`lemma_body_to_wheels`, `lemma_ramp_wheels`) did not finish. For `body_to_wheels`, MiniSat ran
-  20 min and cvc5 25 min without an answer, because a float division over every float is hard for
-  the solvers. Until they are proved, the evidence is:
+  20 min and cvc5 25 min without an answer. For `ramp_wheels`, MiniSat ran 50 min without one.
+  A float division over every float is hard for the solvers. Until they are proved, the evidence is:
   - `sample_lemmas.c` checks both contracts on random floats from their whole domains, subnormals
     and edge values included. `make proofs` runs 10 million of each; 200 million of each were run
     once (2026-11-29), and none broke a contract.
