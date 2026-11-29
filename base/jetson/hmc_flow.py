@@ -383,6 +383,9 @@ class HmcFlow:
         """'carry the bag' before following: the Pi takes bag only in FOLLOW after wait, so follow, wait, find_bag."""
         if self.link_ok is False:
             return [("say", "I cannot reach my wheels. Please check the base.")]
+        blocked = self._blocked_link()  # an unknown link counts as down here too, as for "follow me"
+        if blocked is not None:
+            return blocked
         self.bag_first = True
         return [self._cmd("follow_me"), self._cmd("wait")] + self._point(now)
 
@@ -606,6 +609,8 @@ class HmcFlow:
             try:
                 x, y = (float(v) for v in parts[:2])
             except ValueError:
+                x = y = math.nan
+            if not (math.isfinite(x) and math.isfinite(y)):  # "nan,inf" parses, but is no place to send the arm
                 return [self._cmd("wait")] + self._goto(
                     AT_CAR, now, "Sorry, I could not find the bag.")
             extra = {}
@@ -627,7 +632,7 @@ class HmcFlow:
             return [("say", "I would pick up the bag now.")] + self._after_pick(now)
         if code == "NO_LINK":
             self.link_ok = False
-        if code == "REFUSED" and "IDLE" in text and not self.idle_retried:
+        if code == "REFUSED" and "IDLE" in text and not self.idle_retried and self.link_ok is True:
             # the Pi never got follow (spoken before its run started, or a new run): bag is taken only in FOLLOW
             # after wait, so send those and look again, once per search
             self.idle_retried = True
