@@ -18,7 +18,7 @@ def finite_seconds(value, fallback, allow_zero=True):
         return fallback
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: a JSON integer too big for a float
         return fallback
     if not math.isfinite(number) or number < 0 or (number == 0.0 and not allow_zero):
         return fallback
@@ -37,7 +37,7 @@ def object_from_json(data):
         return None
     try:
         out = json.loads(data)
-    except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError):
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError, RecursionError):  # "[[[[..." too deep
         return None
     return out if isinstance(out, dict) else None
 
@@ -120,7 +120,7 @@ def _number(value):
         return "bad", 0.0
     try:
         number = float(value.strip() if isinstance(value, str) else value)
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: a JSON integer too big for a float
         return "bad", 0.0
     if not math.isfinite(number):
         return "bad", 0.0
