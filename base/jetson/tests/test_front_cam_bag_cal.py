@@ -3,6 +3,7 @@ import math
 import os
 import sys
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -16,6 +17,17 @@ import front_camera as fc  # noqa: E402
 TRUE = fc.FrontCamera(fx=470.0, x=0.39, y=0.01, z=0.95, yaw=math.radians(1.5), pitch=math.radians(45.0),
                       roll=math.radians(-2.0), calibrated=True)
 PLACES = [(20, 0, 30), (35, 0, 30), (50, 0, 30), (30, 15, 30), (30, -15, 30), (45, 12, 30), (45, -12, 30)]
+
+
+def test_cli_fits_disc_observations_with_the_measured_mount_and_lens(tmp_path):
+    folder = Path(__file__).resolve().parents[3] / "docs/calibration/front-camera-2026-11-20-discs"
+    prior = folder / "front_camera_2026-11-20.json"
+    output = tmp_path / "front_camera.json"
+    assert bc.main(["fit", str(folder / "discs.json"), "--initial", str(prior), "--free", "y,yaw,pitch",
+                    "--write", str(output)]) == 0
+    measured, fitted = fc.FrontCamera.load(prior), fc.FrontCamera.load(output)
+    assert fitted.calibrated and fitted.info["rms_px"] < 2.5
+    assert (fitted.x, fitted.z, fitted.fx, fitted.dist) == (measured.x, measured.z, measured.fx, measured.dist)
 
 
 def frames_from(cam, places, noise=0.3, seed=0):

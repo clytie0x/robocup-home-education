@@ -343,6 +343,7 @@ def main(argv=None):
     f.add_argument("session")
     f.add_argument("--write")
     f.add_argument("--free", default=",".join(FREE))
+    f.add_argument("--initial", help="known calibration for the same lens and measured mount")
     f.add_argument("--f-from-lidar", type=float, default=F_FROM_LIDAR)
     f.add_argument("--lidar-x", type=float, default=LIDAR_X)
     a = ap.parse_args(argv)
@@ -413,7 +414,12 @@ def main(argv=None):
 
     s = load_session(a.session)
     frames = frames_of(s, a.f_from_lidar, a.lidar_x)
-    guess = camera_start(s, a.f_from_lidar + a.lidar_x)  # over the LiDAR, under the top deck: the fit moves it
+    if a.initial:
+        guess = fc.FrontCamera.load(a.initial)
+        if not guess.calibrated:
+            ap.error("--initial must point to a valid, calibrated camera JSON file")
+    else:
+        guess = camera_start(s, a.f_from_lidar + a.lidar_x)
     out = fit_both_mirrors(frames, guess, tuple(a.free.split(",")))
     cam = out["camera"]
     print("rms %.2f px (mirror rms %s), frames %d" % (out["rms_px"], out["mirror_rms"], len(frames)))

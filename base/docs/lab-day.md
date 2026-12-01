@@ -75,12 +75,24 @@ ssh "$pi" 'cd ~/hmc-base && .venv/bin/python tools/sensor_check.py --floor --out
 ```bash
 lab="$HOME/robocup-lab/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$lab/cal"
-python -c 'import json, sys; from pathlib import Path; p=Path("docs/calibration/front-camera-2026-11-20-discs/front_camera_2026-11-20.json"); d=json.loads(p.read_text()); out=Path(sys.argv[1]); out.open("x", encoding="utf-8").write(json.dumps({"frames": [], "dist_model": d["dist_model"], "dist": d["dist"]}))' "$lab/cal/discs.json"
 python base/jetson/tools/front_cam_bag_cal.py discs --session "$lab/cal/discs.json" --name d1 --layout '50:-20,0,20;80:-20,0,20'
 python base/jetson/tools/front_cam_bag_cal.py discs --session "$lab/cal/discs.json" --name d2 --layout '55:-25,0,25;90:-25,0,25'
 read -r -p 'Measured F-to-LiDAR offset in metres: ' f_front
 read -r -p 'Measured LiDAR x offset in metres: ' lidar_x
-python base/jetson/tools/front_cam_bag_cal.py fit "$lab/cal/discs.json" --f-from-lidar "$f_front" --lidar-x "$lidar_x" --write "$lab/cal/front_camera.json"
+read -r -p 'Measured front lens distance behind F in metres: ' lens_behind
+read -r -p 'Measured front lens height in metres: ' lens_height
+python - "$lab/cal/initial.json" "$f_front" "$lidar_x" "$lens_behind" "$lens_height" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+reference = Path("docs/calibration/front-camera-2026-11-20-discs/front_camera_2026-11-20.json")
+camera = json.loads(reference.read_text(encoding="utf-8"))
+front, lidar, behind, height = map(float, sys.argv[2:])
+camera.update(x=front + lidar - behind, z=height)
+Path(sys.argv[1]).write_text(json.dumps(camera, indent=2), encoding="utf-8")
+PY
+python base/jetson/tools/front_cam_bag_cal.py fit "$lab/cal/discs.json" --f-from-lidar "$f_front" --lidar-x "$lidar_x" --initial "$lab/cal/initial.json" --free y,yaw,pitch --write "$lab/cal/front_camera.json"
 ```
 
 Inspect the detected disk overlays and the fitted JSON. The detector refuses a
