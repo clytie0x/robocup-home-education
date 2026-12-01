@@ -1306,6 +1306,11 @@ class ChoosingTest(unittest.TestCase):
         self.assertEqual(self.pick_of(out), [{"x": 0.31, "y": -0.09}])
         self.assertEqual(self.f.state, PICKING)
 
+    def test_one_camera_bag_with_no_side_still_picks(self):
+        self.carry()
+        out = self.f.on_event(seen(dict(RED_R, side=None)), 2.0)
+        self.assertEqual(self.pick_of(out), [{"x": 0.31, "y": -0.09}])
+
     def test_invalid_camera_results_fall_back_to_pointing(self):
         for report in (
             "bags_seen|OK|[]",
