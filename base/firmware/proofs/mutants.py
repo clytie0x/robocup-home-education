@@ -64,13 +64,26 @@ MUTANTS = [
 
 def cbmc(work, proof):
     sources = [proof + ".c"] + PROOFS[proof]
-    run = subprocess.run(["cbmc"] + sources + CHECKS, cwd=os.path.join(work, "proofs"),
-                         capture_output=True, text=True, timeout=900)
-    return "VERIFICATION SUCCESSFUL" in run.stdout
+    try:
+        run = subprocess.run(["cbmc"] + sources + CHECKS, cwd=os.path.join(work, "proofs"),
+                             capture_output=True, text=True, timeout=900)
+    except subprocess.TimeoutExpired as error:
+        return "ERROR", f"cbmc timed out after {error.timeout:g} s"
+    except OSError as error:
+        return "ERROR", f"could not start cbmc: {error}"
+
+    lines = run.stdout.splitlines()
+    if run.returncode == 10 and "VERIFICATION FAILED" in lines:
+        return "caught", ""
+    if run.returncode == 0 and "VERIFICATION SUCCESSFUL" in lines:
+        return "MISSED", ""
+    diagnostics = "\n".join(part.strip() for part in (run.stdout, run.stderr) if part.strip())
+    summary = f"cbmc exited with status {run.returncode} without a matching verification result"
+    return "ERROR", "\n".join(filter(None, (summary, diagnostics)))
 
 
 def main():
-    escaped = 0
+    caught = 0
     for what, name, before, after, proof in MUTANTS:
         work = tempfile.mkdtemp(prefix="mutant-")
         try:
@@ -83,16 +96,17 @@ def main():
             text = open(target).read()
             if text.count(before) != 1:
                 print("MUTANT DID NOT APPLY (the code changed; update mutants.py): %s" % what)
-                escaped += 1
                 continue
             open(target, "w").write(text.replace(before, after))
-            caught = not cbmc(work, proof)
-            print("%s  %-66s %s" % ("caught " if caught else "MISSED ", what, proof))
-            escaped += 0 if caught else 1
+            status, diagnostics = cbmc(work, proof)
+            print("%-7s  %-66s %s" % (status, what, proof))
+            if diagnostics:
+                print(diagnostics)
+            caught += status == "caught"
         finally:
             shutil.rmtree(work)
-    print("%d of %d mutants caught" % (len(MUTANTS) - escaped, len(MUTANTS)))
-    return 1 if escaped else 0
+    print("%d of %d mutants caught" % (caught, len(MUTANTS)))
+    return 0 if caught == len(MUTANTS) else 1
 
 
 if __name__ == "__main__":

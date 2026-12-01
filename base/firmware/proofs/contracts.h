@@ -40,7 +40,7 @@
 
 /* Built with -DCANARY, every proof must FAIL at this line: it shows the end of the harness is
  * reachable, so the assumptions above are not contradictory (a proof under contradictory
- * assumptions passes for nothing). make proofs-canary checks it. */
+ * assumptions passes for nothing). proofs/run.py checks it during make proofs. */
 #ifdef CANARY
 #define REACHED_THE_END() __CPROVER_assert(0, "canary: the end of the proof is reachable")
 #else
