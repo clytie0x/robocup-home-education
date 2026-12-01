@@ -68,6 +68,17 @@ def home_with_bag(flow, now=6.0):
     return now + 0.2
 
 
+def test_bag_pose_integer_larger_than_a_float_is_refused(tmp_path):
+    flow = begin(tmp_path)
+    follow(flow)
+    to_car(flow)
+    to_point(flow)
+    out = flow.on_event({"name": "bag_reached", "code": "OK", "x": 10 ** 400, "y": 0}, 5.0)
+    assert "pick_bag" not in actions(out)
+    assert flow.state == "AT_CAR"
+    assert flow.snapshot()["reason"]["code"] == "NO_BAG"
+
+
 def test_classify_task_words():
     assert classify("follow me")[0] == "follow"
     assert classify("this is the car")[0] == "arrive"
