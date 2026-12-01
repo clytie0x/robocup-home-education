@@ -199,11 +199,14 @@ static void encoders_init(void)
 }
 
 /* The timers count in 16 bits. Read every 5 ms, the change since the last read is far
- * below 32768 counts, so the signed 16-bit difference is always the true change. */
+ * below 32768 counts, so the signed 16-bit difference is always the true change.
+ * The total is added in uint32_t: after 2^31 counts (26 km) it wraps, which every user of
+ * the count expects (they subtract in uint32_t), where an int32_t sum would be undefined. */
 static int32_t extend(tim_regs *t, uint16_t *last, int32_t *total)
 {
     uint16_t now = (uint16_t)t->CNT;
-    *total += (int16_t)(uint16_t)(now - *last);
+    int32_t change = (int16_t)(uint16_t)(now - *last);
+    *total = (int32_t)((uint32_t)*total + (uint32_t)change);
     *last = now;
     return *total;
 }

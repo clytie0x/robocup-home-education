@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "tools"))
 import console  # noqa: E402
 import robotctl  # noqa: E402
-from test_console import FakeJobs, P  # noqa: E402
+from test_console import SERVER_POLL, FakeJobs, P  # noqa: E402
 
 
 class Jobs(FakeJobs):
@@ -70,7 +70,7 @@ class ControlTest(unittest.TestCase):
         self.console = console.Console(P, console.Devices(P), self.jobs, jetson, run_url="http://127.0.0.1:9",
                                        pin="2468", log_root=Path(self.tmp.name))
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), console.handler_for(self.console))
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(SERVER_POLL,), daemon=True).start()
         self.port = self.server.server_address[1]
 
     def tearDown(self):

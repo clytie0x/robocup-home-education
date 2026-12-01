@@ -222,8 +222,11 @@ def _read_exactly(sock, count, stop, idle):
 
 
 class Server:
-    def __init__(self, detect, host="0.0.0.0", port=ports.DETECTOR, idle=5.0, pose_every=0):
+    def __init__(self, detect, host="0.0.0.0", port=ports.DETECTOR, idle=5.0, pose_every=0, poll=0.2):
+        """poll: s a waiting accept or read lasts before it looks at stop() again, so stop() can take that long. A
+        test passes less."""
         self._detect = detect
+        self._poll = poll
         self._idle = idle
         self._pose_every = pose_every  # 0: pose only when a request header asks for it
         self._frames = 0
@@ -234,7 +237,7 @@ class Server:
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._listener.bind((host, port))
         self._listener.listen(2)
-        self._listener.settimeout(0.2)
+        self._listener.settimeout(poll)
         self.port = self._listener.getsockname()[1]
         self._threads = []
 
@@ -258,7 +261,7 @@ class Server:
                 conn, _ = self._listener.accept()
             except socket.timeout:
                 continue
-            conn.settimeout(0.2)
+            conn.settimeout(self._poll)
             if self._current is not None:  # a new client replaces the old one
                 try:
                     self._current.shutdown(socket.SHUT_RDWR)

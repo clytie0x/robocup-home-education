@@ -1379,7 +1379,9 @@ _RUN_ACTION = {"follow_me": "follow", "wait": "wait", "resume": "resume", "go_ba
 
 class Console:
     def __init__(self, p, devices, jobs, jetson, run_url=RUN_URL, fetch=http_json, pin=None, log_root=LOG_ROOT,
-                 db_path=None):
+                 db_path=None, mission_tick=0.5):
+        """mission_tick: s between two rounds of the mission loop (the task clock and run_follow's status). A test
+        passes less, so that what it waits for comes sooner."""
         self.p, self.devices, self.jobs, self.jetson = p, devices, jobs, jetson
         self.run_url, self.fetch, self.pin, self.log_root = run_url, fetch, pin, log_root
         self.clock = time.monotonic
@@ -1396,6 +1398,7 @@ class Console:
         self._bank, self._bank_at = None, 0.0
         self._drop = None
         self.mission = _load_mission()()
+        self._mission_tick = mission_tick
         self._mission_stop = threading.Event()
         self._mission_saw_run = False
         self._said_n = 0  # the brain's last line sent to the voice
@@ -1916,7 +1919,7 @@ class Console:
     def _mission_loop(self):
         """Clock and run_follow status for the executive. A failed read before the robot has left the start
         is not a lost link: the page is often not up yet."""
-        while not self._mission_stop.wait(0.5):
+        while not self._mission_stop.wait(self._mission_tick):
             try:
                 if not self.mission.running:
                     continue

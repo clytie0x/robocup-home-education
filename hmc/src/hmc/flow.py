@@ -12,6 +12,7 @@ JSON object per line (state enter/exit, outcome, reason, timestamps).
 """
 
 import json
+import math
 import re
 import threading
 from datetime import datetime, timedelta, timezone
@@ -1005,6 +1006,9 @@ class HmcFlow:
             return self._reached(detail, extra, now)
         mapped = _bag_code(code)
         if mapped == "NOT_POINTED" and self.side and not self.side_fallback_used:
+            blocked = self._block_without_link(detail or "find_bag")  # a retry is a find_bag too (4577d60)
+            if blocked is not None:
+                return blocked
             self.side_fallback_used = True
             self._set_reason("NOT_POINTED", detail or "pointing timed out")
             line = "No pointing was seen in 20 s. I will use the %s you said." % self.side
@@ -1019,6 +1023,10 @@ class HmcFlow:
             return self._enter("AT_CAR", now, say=REASONS["BAG_REFUSED"]["en"],
                                cmds=[{"action": "wait", "params": {}}])
         if mapped in RETRY_BAG and self.bag_tries < BAG_TRIES:
+            blocked = self._block_without_link(detail or "find_bag")
+            if blocked is not None:
+                self.deadline = now + POINT_S  # paced like a retry that went out, not once per tick
+                return blocked
             self.bag_tries += 1
             if mapped == "TIMEOUT":
                 mapped = "BAG_TIMEOUT"
@@ -1040,7 +1048,7 @@ class HmcFlow:
         if extra:
             nums.setdefault("x", extra.get("x"))
             nums.setdefault("y", extra.get("y"))
-        if nums.get("x") is None or nums.get("y") is None:
+        if not (_finite(nums.get("x")) and _finite(nums.get("y"))):
             self._set_reason("NO_BAG", detail or "bad bag pose")
             return self._enter("AT_CAR", now, say=REASONS["NO_BAG"]["en"])
         self.bag_at = (nums["x"], nums["y"])
@@ -1069,6 +1077,9 @@ class HmcFlow:
                                cmds=[{"action": "go_back", "params": {}}])
         if code in REMEASURE or code == "PICK_MISSED":
             if not self.remeasured:
+                blocked = self._block_without_link(detail or "find_bag")
+                if blocked is not None:
+                    return blocked
                 self.remeasured = True
                 self._set_reason("PICK_MISSED", detail)
                 return self._enter("POINTING", now, say=REASONS["PICK_MISSED"]["en"],
@@ -1186,6 +1197,11 @@ class HmcFlow:
         return []
 
 
+def _finite(value):
+    """A real number (not None, not a bool, not NaN or infinite)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def _bag_code(code):
     code = (code or "").upper()
     if code == "TIMEOUT":
@@ -1194,7 +1210,8 @@ def _bag_code(code):
 
 
 def _numbers(text):
-    """x,y from '0.31,0.01' or '0.31,0.01,top=0.2,yaw=0.4'."""
+    """x,y from '0.31,0.01' or '0.31,0.01,top=0.2,yaw=0.4'. Only finite numbers: 'nan,inf' parses, but is no
+    place to send the arm, so it counts as missing."""
     out = {}
     if not text:
         return out
@@ -1210,7 +1227,7 @@ def _numbers(text):
             out[key.strip()] = float(value)
         except ValueError:
             continue
-    return out
+    return {key: value for key, value in out.items() if math.isfinite(value)}
 
 
 def _parse_event(ev):

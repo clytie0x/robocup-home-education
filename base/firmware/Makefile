@@ -4,6 +4,7 @@
 #                    build/full.bin  stage1 + application, for the one flash with the BOOT0 jumper
 #                    build/app.bin   application only, for every later update (tools/update.py)
 #                    build/app-hang.bin  test image that hangs at start (FLASHING.md section 3)
+#   make proofs    the CBMC proofs of the safety rules (needs cbmc: apt install cbmc), proofs/README.md
 #   make clean
 
 CC = gcc
@@ -68,9 +69,12 @@ build/app-hang.bin: build/app-hang.raw tools/image.py
 build/full.bin: build/stage1.raw build/app.bin tools/image.py
 	$(PYTHON) tools/image.py combine build/stage1.raw build/app.bin $@
 
+proofs:
+	python3 proofs/run.py
+
 clean:
 	rm -rf tests/run_tests tests/run_tests.exe build
 
 FORCE:
 
-.PHONY: test firmware clean FORCE
+.PHONY: test firmware proofs clean FORCE

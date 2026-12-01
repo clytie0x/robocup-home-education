@@ -54,7 +54,8 @@ class ControlsTest(unittest.TestCase):
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.controls = dashboard.Controls(0.12)
-        self.page = dashboard.Dashboard(self.controls, {"drive": False, "seconds": 30}, port=0, host="127.0.0.1")
+        self.page = dashboard.Dashboard(self.controls, {"drive": False, "seconds": 30}, port=0, host="127.0.0.1",
+                                        poll=0.01)  # its stop() then waits 0.01 s, not 0.5 s
         self.page.start()
         self.addCleanup(self.page.stop)
         self.base = "http://127.0.0.1:%d" % self.page.server.server_address[1]

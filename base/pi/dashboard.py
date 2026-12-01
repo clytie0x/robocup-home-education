@@ -121,7 +121,9 @@ class Controls:
 class Dashboard:
     """Serves the page from a background thread. latest is set by run_follow after every cycle."""
 
-    def __init__(self, controls, run_info, port=PORT, host="0.0.0.0", remote=False, feed=None):
+    def __init__(self, controls, run_info, port=PORT, host="0.0.0.0", remote=False, feed=None, poll=0.5):
+        """poll: s between the server thread's looks for stop() (socketserver's own default, 0.5); a test passes
+        less so that each stop() does not wait half a second. A request is answered at once either way."""
         self.controls, self.run_info, self.remote = controls, run_info, remote
         self.latest = None
         self.skeleton = {"w": None, "h": None, "people": []}
@@ -230,7 +232,7 @@ class Dashboard:
 
         self.server = ThreadingHTTPServer((host, port), Handler)
         self.server.daemon_threads = True
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(poll,), daemon=True)
 
     def start(self):
         self.thread.start()

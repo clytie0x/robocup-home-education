@@ -18,6 +18,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import agent  # noqa: E402
 
 SLEEPER = [sys.executable, "-c", "import time; print('hello from the fake', flush=True); time.sleep(30)"]
+# s between serve_forever's looks for shutdown(). Its default, 0.5 s, made every cleanup wait up to half a
+# second; a request is answered at once either way.
+SERVER_POLL = 0.01
 
 
 def shell(args):
@@ -487,7 +490,7 @@ class HttpTest(unittest.TestCase):
         a = agent.Agent({"flow": (shell(SLEEPER), False, None)}, logs=Path(tmp.name), find_outside=lambda ours: {})
         self.addCleanup(a.stop_all)
         server = ThreadingHTTPServer(("127.0.0.1", 0), agent.handler_for(a, allow))
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, args=(SERVER_POLL,), daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return "http://127.0.0.1:%d" % server.server_address[1]
@@ -558,7 +561,7 @@ class ArmRelayTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         a = agent.Agent({}, logs=Path(tmp.name), find_outside=lambda ours: {}, arm_port=arm_port)
         server = ThreadingHTTPServer(("127.0.0.1", 0), agent.handler_for(a, ("127.0.0.1",)))
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, args=(SERVER_POLL,), daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return "http://127.0.0.1:%d" % server.server_address[1]
@@ -633,7 +636,7 @@ class FlowRelayTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         a = agent.Agent({}, logs=Path(tmp.name), find_outside=lambda ours: {}, flow_port=flow_port)
         server = ThreadingHTTPServer(("127.0.0.1", 0), agent.handler_for(a, allow))
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, args=(SERVER_POLL,), daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return "http://127.0.0.1:%d" % server.server_address[1]

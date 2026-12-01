@@ -1,6 +1,8 @@
 import math
 import unittest
 
+import numpy
+
 import geometry
 import params
 import scanmatch
@@ -41,30 +43,37 @@ def offset_scan(pose, half, step_deg, start_deg):
 
 def world_scan(pose, walls, legs=(), step_deg=0.9, start_deg=0.0, reach=8.0):
     """What the LiDAR sees from base pose (x, y, yaw) among wall segments ((x0, y0), (x1, y1)) and
-    0.05 m legs at (x, y); 0 (no return) where a ray meets nothing within reach. 400 rays as on the robot."""
+    0.05 m legs at (x, y); 0 (no return) where a ray meets nothing within reach. 400 rays as on the robot.
+
+    All rays meet all walls and legs at once in numpy arrays (one row a ray, one column a wall or a leg):
+    the Return tests in test_run_follow cast a scan every cycle, and a Python loop over the rays and the
+    walls took 6 s of the suite (2026-11-29). Each number is worked out with the same operations in the same
+    order as that loop did (c, s per ray; ex, ey, wx, wy per wall), so the scan is the same to the last bit."""
     sx, sy = geometry.base_to_odom((P["lidar_x"], 0.0), pose)
-    scan = []
-    for i in range(int(360 / step_deg)):
-        deg = -180 + start_deg + i * step_deg
-        a = pose[2] + math.radians(deg)
-        c, s = math.cos(a), math.sin(a)
-        hits = []
-        for (x0, y0), (x1, y1) in walls:
-            ex, ey, wx, wy = x1 - x0, y1 - y0, x0 - sx, y0 - sy
-            den = c * ey - s * ex
-            if abs(den) > 1e-12:
-                t, u = (wx * ey - wy * ex) / den, (wx * s - wy * c) / den
-                if t > 0 and 0 <= u <= 1:
-                    hits.append(t)
-        for lx, ly in legs:
-            bx, by = lx - sx, ly - sy
-            along = bx * c + by * s
-            off2 = bx * bx + by * by - along * along
-            if along > 0 and off2 < 0.05 ** 2:
-                hits.append(along - math.sqrt(0.05 ** 2 - off2))
-        t = min(hits, default=0.0)
-        scan.append((deg, t if t <= reach else 0.0))
-    return scan
+    degs = [-180 + start_deg + i * step_deg for i in range(int(360 / step_deg))]
+    angles = [pose[2] + math.radians(deg) for deg in degs]
+    c = numpy.array([math.cos(a) for a in angles])[:, None]  # a column: one row per ray
+    s = numpy.array([math.sin(a) for a in angles])[:, None]
+    nearest = numpy.full(len(degs), numpy.inf)  # inf: this ray hit nothing (yet)
+    if len(walls):
+        ends = numpy.array(walls, dtype=float)  # walls x (start, end) x (x, y)
+        x0, y0, x1, y1 = ends[:, 0, 0], ends[:, 0, 1], ends[:, 1, 0], ends[:, 1, 1]
+        ex, ey, wx, wy = x1 - x0, y1 - y0, x0 - sx, y0 - sy
+        den = c * ey - s * ex
+        with numpy.errstate(divide="ignore", invalid="ignore"):  # den 0: parallel, left out below
+            t, u = (wx * ey - wy * ex) / den, (wx * s - wy * c) / den
+        hit = (numpy.abs(den) > 1e-12) & (t > 0) & (0 <= u) & (u <= 1)
+        nearest = numpy.minimum(nearest, numpy.where(hit, t, numpy.inf).min(axis=1))
+    if len(legs):
+        centres = numpy.array(legs, dtype=float)
+        bx, by = centres[:, 0] - sx, centres[:, 1] - sy
+        along = bx * c + by * s
+        off2 = bx * bx + by * by - along * along
+        hit = (along > 0) & (off2 < 0.05 ** 2)
+        with numpy.errstate(invalid="ignore"):  # the square root of a miss is never used
+            t = along - numpy.sqrt(0.05 ** 2 - off2)
+        nearest = numpy.minimum(nearest, numpy.where(hit, t, numpy.inf).min(axis=1))
+    return [(deg, t if t <= reach else 0.0) for deg, t in zip(degs, nearest.tolist())]
 
 
 def box(x0, y0, x1, y1):

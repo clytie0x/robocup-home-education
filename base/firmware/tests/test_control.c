@@ -58,6 +58,16 @@ static void ramp_keeps_the_wheel_ratio(void)
     CHECK_NEAR(r.left / r.right, 0.5f, 1e-5);
 }
 
+static void ramp_stops_from_the_cap_at_minimum_brake(void)
+{
+    wheel_pair current = {0.20000005f, -0.20000005f};
+    const wheel_pair zero = {0.0f, 0.0f};
+    for (int i = 0; i < 161; i++) {
+        current = ramp_wheels(current, zero, 0.25f, 0.25f, 0.005f);
+    }
+    CHECK(current.left == 0.0f && current.right == 0.0f);
+}
+
 static void ramp_stops_before_reversing(void)
 {
     wheel_pair fwd = {0.01f, 0.01f}, back = {-0.01f, -0.01f};
@@ -152,6 +162,7 @@ void test_control(void)
     body_to_wheels_splits_and_keeps_curvature();
     ramp_limits_acceleration_and_braking();
     ramp_keeps_the_wheel_ratio();
+    ramp_stops_from_the_cap_at_minimum_brake();
     ramp_stops_before_reversing();
     pi_parks_at_zero();
     pi_feed_forward_alone_when_on_target();

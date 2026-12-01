@@ -11,6 +11,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import server  # noqa: E402
 
+# s the server's accept and reads wait before they look at stop() again: its stop() then takes at most this
+# long (its own 0.2 s made every test wait that)
+SERVER_POLL = 0.01
+
 
 def ask(port, header, jpeg=b"jpg"):
     with socket.create_connection(("127.0.0.1", port), timeout=2) as sock:
@@ -26,7 +30,7 @@ def ask(port, header, jpeg=b"jpg"):
 
 class ServerTests(unittest.TestCase):
     def setUp(self):
-        self.srv = server.Server(server.fake_people, "127.0.0.1", 0)
+        self.srv = server.Server(server.fake_people, "127.0.0.1", 0, poll=SERVER_POLL)
         self.srv.start()
 
     def tearDown(self):
@@ -70,7 +74,7 @@ class ServerTests(unittest.TestCase):
 
     def test_an_idle_client_is_dropped(self):
         self.srv.stop()
-        self.srv = server.Server(server.fake_people, "127.0.0.1", 0, idle=0.3)
+        self.srv = server.Server(server.fake_people, "127.0.0.1", 0, idle=0.3, poll=SERVER_POLL)
         self.srv.start()
         with socket.create_connection(("127.0.0.1", self.srv.port), timeout=3) as sock:
             self.assertEqual(sock.recv(4), b"")
@@ -86,7 +90,7 @@ class ServerTests(unittest.TestCase):
             return []
 
         self.srv.stop()
-        self.srv = server.Server(slow_detect, "127.0.0.1", 0)
+        self.srv = server.Server(slow_detect, "127.0.0.1", 0, poll=SERVER_POLL)
         self.srv.start()
         header = {"seq": 1, "t": 0.0, "width": 10, "height": 10, "jpeg": 0}
         first = socket.create_connection(("127.0.0.1", self.srv.port), timeout=3)
@@ -263,7 +267,7 @@ class PoseRequestTests(unittest.TestCase):
             calls.append(extra.get("pose", False))
             return {"people": [], "objects": [{"cls": "suitcase", "box": [1, 2, 3, 4], "conf": 0.5}]}
 
-        srv = server.Server(detect, "127.0.0.1", 0, **kw)
+        srv = server.Server(detect, "127.0.0.1", 0, poll=SERVER_POLL, **kw)
         srv.start()
         self.addCleanup(srv.stop)
         return srv, calls

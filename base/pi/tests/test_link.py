@@ -16,6 +16,11 @@ import link  # noqa: E402
 import server  # noqa: E402
 from camera import Frame  # noqa: E402
 
+# s the server's accept and reads wait before they look at stop() again: its stop() then takes at most this
+# long (its own 0.2 s made every test wait that)
+SERVER_POLL = 0.01
+LINK_RETRY = 0.1  # s from a lost link to the next connect (1 s on the robot): the reconnect tests wait less
+
 
 def make_frame(t, width=320, height=240):
     return Frame(t, width, height, bytes(width * height * 3), np.zeros((height, width), dtype=np.uint16))
@@ -79,11 +84,12 @@ class LinkTests(unittest.TestCase):
             time.sleep(self.delay)
             return server.fake_people(jpeg, width, height)
 
-        self.srv = server.Server(detect, "127.0.0.1", port)
+        self.srv = server.Server(detect, "127.0.0.1", port, poll=SERVER_POLL)
         self.srv.start()
 
     def make_link(self, port=None):
-        self.jl = link.JetsonLink("127.0.0.1", port or self.srv.port, 58.59, encode=lambda f: b"jpg", reply_timeout=1.0)
+        self.jl = link.JetsonLink("127.0.0.1", port or self.srv.port, 58.59, encode=lambda f: b"jpg", reply_timeout=1.0,
+                                  retry=LINK_RETRY)
         self.jl.start()
         return self.jl
 
@@ -230,7 +236,7 @@ class LinkTests(unittest.TestCase):
             asked.append(pose)
             return server.fake_people(jpeg, width, height, pose)
 
-        self.srv = server.Server(detect, "127.0.0.1", 0)
+        self.srv = server.Server(detect, "127.0.0.1", 0, poll=SERVER_POLL)
         self.srv.start()
         jl = self.make_link()
         jl.send(make_frame(1.0))
@@ -244,7 +250,8 @@ class LinkTests(unittest.TestCase):
 
     def test_send_never_blocks_without_a_server(self):
         self.srv.stop()
-        self.srv = server.Server(server.fake_people, "127.0.0.1", 0)  # so tearDown has something to stop
+        self.srv = server.Server(server.fake_people, "127.0.0.1", 0,  # so tearDown has something to stop
+                                 poll=SERVER_POLL)
         self.srv.start()
         jl = link.JetsonLink("127.0.0.1", 1, 58.59, encode=lambda f: b"jpg")  # nothing listens on port 1
         jl.start()
@@ -323,7 +330,7 @@ class BackupHostTests(unittest.TestCase):
             srv.stop()
 
     def serve(self, name):
-        self.servers[name] = server.Server(server.fake_people, "127.0.0.1", self.ports[name])
+        self.servers[name] = server.Server(server.fake_people, "127.0.0.1", self.ports[name], poll=SERVER_POLL)
         self.servers[name].start()
 
     def connect(self, address, timeout):
@@ -331,7 +338,7 @@ class BackupHostTests(unittest.TestCase):
 
     def make_link(self, hosts, retry_primary=0.3):
         self.jl = link.JetsonLink(hosts, None, 58.59, encode=lambda f: b"jpg", reply_timeout=1.0,
-                                  connect=self.connect, retry_primary=retry_primary)
+                                  connect=self.connect, retry_primary=retry_primary, retry=LINK_RETRY)
         self.jl.start()
         return self.jl
 
@@ -390,10 +397,10 @@ class BackupHostTests(unittest.TestCase):
     def test_a_host_that_connects_but_never_answers_is_skipped(self):
         accepted = self.black_hole("cable")
         self.serve("wifi")
-        jl = self.make_link(["cable", "wifi"], retry_primary=0.3)
+        jl = self.make_link(["cable", "wifi"], retry_primary=0.1)
         self.assertTrue(wait_for(self.answered, 6.0))
         self.assertEqual(jl.host, "wifi")
-        end = time.monotonic() + 2.0  # several retry_primary periods: the cable is not tried again
+        end = time.monotonic() + 0.7  # seven retry_primary periods (as 2 s of 0.3 s were): the cable is not tried again
         while time.monotonic() < end:
             self.answered()
             time.sleep(0.05)

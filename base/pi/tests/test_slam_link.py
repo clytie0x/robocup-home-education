@@ -12,6 +12,10 @@ for jetson_dir in ("..", "jetson"), ("..", "..", "jetson"):  # for slam_bridge.p
 import slam_bridge  # noqa: E402
 import slam_link  # noqa: E402
 
+# s the server's accept and reads wait before they look at stop() again: its stop() then takes at most this
+# long (its own 0.2 s made every test wait that)
+SERVER_POLL = 0.01
+
 
 def ring(count=400, meters=2.0):
     return [[-180.0 + 360.0 * i / count, meters] for i in range(count)]
@@ -33,7 +37,7 @@ class SlamLinkTests(unittest.TestCase):
         self.start_server(0)
 
     def start_server(self, port):
-        self.server = slam_bridge.SlamServer(self.records.append, "127.0.0.1", port, idle=2.0)
+        self.server = slam_bridge.SlamServer(self.records.append, "127.0.0.1", port, idle=2.0, poll=SERVER_POLL)
         self.server.start()
 
     def make_link(self, port=None):

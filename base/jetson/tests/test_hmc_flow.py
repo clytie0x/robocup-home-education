@@ -1306,6 +1306,28 @@ class ChoosingTest(unittest.TestCase):
         self.assertEqual(self.pick_of(out), [{"x": 0.31, "y": -0.09}])
         self.assertEqual(self.f.state, PICKING)
 
+    def test_invalid_camera_results_fall_back_to_pointing(self):
+        for report in (
+            "bags_seen|OK|[]",
+            seen({"colour": "red", "side": "right"}),
+            seen(dict(RED_R, x="bad")),
+            seen(dict(RED_R, y=float("nan"))),
+            seen(dict(RED_R, x=True)),
+            seen(dict(RED_R, x=10 ** 400)),
+        ):
+            with self.subTest(report=report):
+                self.f.start(0.0)
+                self.f.on_event("base_link_ok", 0.1)
+                self.carry()
+                out = self.f.on_event(report, 2.0)
+                self.assertEqual(self.pick_of(out), [])
+                self.assertEqual(self.f.state, POINTING)
+
+    def test_a_partial_camera_result_does_not_hide_a_valid_bag(self):
+        self.carry()
+        out = self.f.on_event(seen(RED_R, {"colour": "blue", "side": "left"}), 2.0)
+        self.assertEqual(self.pick_of(out), [{"x": 0.31, "y": -0.09}])
+
     def test_two_bags_ask_which_one_and_an_answer_picks_it(self):
         self.carry()
         out = self.f.on_event(seen(BLUE_L, RED_R), 2.0)
