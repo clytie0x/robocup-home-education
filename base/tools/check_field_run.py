@@ -10,7 +10,7 @@ FOLLOW = ("PRECHECK", "READY", "ENROLLING", "FOLLOWING")
 POINT = FOLLOW + ("CONFIRM_CAR", "AT_CAR", "POINTING")
 RETURN = POINT + ("PICKING", "RETURNING")
 FINISH = RETURN + ("DROPPING", "DONE")
-STATES = dict(F1=FOLLOW, F2=POINT, F3=RETURN, F4=FINISH, F5=FOLLOW, F6=RETURN, F7=FINISH)
+STATES = dict(F1=FOLLOW, F2=POINT, F3=POINT, F4=FINISH, F5=FOLLOW, F6=RETURN, F7=FINISH)
 
 # Observations are measurements or visual checks that these two logs cannot establish.
 NUMBERS = {
@@ -75,8 +75,16 @@ def check(case, events, commands, observations):
         if state not in expected:
             problems.append(f"Missing state {state} in the expected order")
             break
+    else:
+        if case == "F3":
+            # A human handover can also enter RETURNING. A robot pick goes there directly.
+            remaining = list(expected)
+            if ("PICKING", "RETURNING") not in zip(remaining, remaining[1:]):
+                problems.append("Expected a direct PICKING to RETURNING transition for the robot lift")
 
     start = flow[0][0]
+    # The console logs the command after the handler runs and omits the run ID.
+    # Multiple nearby starts cannot be matched reliably by their completion times.
     starts = [
         r for r in commands
         if r.get("path") == "/api/task/start" and r.get("code") == 200 and not r.get("error")

@@ -78,6 +78,30 @@ def test_a_success_after_300_seconds_does_not_pass_f7(tmp_path):
     assert "300" in result.stdout
 
 
+@pytest.mark.parametrize(("states", "code"), [
+    (POINTING + ["PICKING", "POINTING", "PICKING", "HANDOVER", "RETURNING", "ABORTED"], 1),
+    (POINTING + ["PICKING", "POINTING", "PICKING", "RETURNING", "ABORTED"], 0),
+], ids=("handover", "robot_retry"))
+def test_f3_requires_the_robot_to_pick_the_bag(tmp_path, states, code):
+    fields = {"correct_bag": True, "lift_cm": 1.0, "held_s": 2, "lift_verified": True}
+    result = check("F3", inputs(tmp_path, states, fields))
+    assert result.returncode == code, result.stdout + result.stderr
+    if code == 1:
+        assert any("PICKING to RETURNING" in problem for problem in json.loads(result.stdout)["problems"])
+
+
+def test_two_accepted_starts_after_the_initial_event_are_ambiguous(tmp_path):
+    files = inputs(tmp_path, OUTWARD, {"distance_m": 10, "locked_fraction": 1})
+    commands = files[1]
+    first = json.loads(commands.read_text(encoding="utf-8"))
+    second = dict(first, time=START.timestamp() + 2, body={**first["body"], "drive": False})
+    with commands.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(second) + "\n")
+    result = check("F1", files)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert any("accepted task start" in problem for problem in json.loads(result.stdout)["problems"])
+
+
 def test_missing_states_and_excess_speed_cannot_pass(tmp_path):
     states = ["PRECHECK", "READY", "ENROLLING"]
     result = check("F1", inputs(tmp_path, states, {"distance_m": 10, "locked_fraction": 1}, speed=0.14))
