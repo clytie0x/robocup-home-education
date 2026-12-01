@@ -74,6 +74,7 @@ ssh "$pi" 'cd ~/hmc-base && .venv/bin/python tools/sensor_check.py --floor --out
 
 ```bash
 mkdir -p ./lab-private/cal
+python -c 'import json; from pathlib import Path; p=Path("docs/calibration/front-camera-2026-11-20-discs/front_camera_2026-11-20.json"); d=json.loads(p.read_text()); out=Path("lab-private/cal/discs.json"); out.open("x", encoding="utf-8").write(json.dumps({"frames": [], "dist_model": d["dist_model"], "dist": d["dist"]}))'
 python base/jetson/tools/front_cam_bag_cal.py discs --session ./lab-private/cal/discs.json --name d1 --layout '50:-20,0,20;80:-20,0,20'
 python base/jetson/tools/front_cam_bag_cal.py discs --session ./lab-private/cal/discs.json --name d2 --layout '55:-25,0,25;90:-25,0,25'
 read -r -p 'Measured F-to-LiDAR offset in metres: ' f_front
@@ -143,6 +144,10 @@ printf '%s\n' '{"model":"tuned","tuned_engine":"~/hmc-follow/models/bag11n-seg-v
 
 Have the teams start the arm and agent. Read the arm's `bag_model` and
 `bag_tuned_engine` ROS parameters and check the camera result in the agent.
+```bash
+ssh "$jetson" 'source ~/so100_ws/install/setup.bash; export ROS_DOMAIN_ID=42; ros2 param get /so100_pick_place bag_model; ros2 param get /so100_pick_place bag_tuned_engine'
+```
+
 To revert, restore the backup settings, or set `tuned_engine` to
 `~/hmc-follow/models/bag11n-seg-v3_480x640.engine` if there was no settings file.
 Use the same supervised process reload.
