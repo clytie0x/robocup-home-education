@@ -86,9 +86,10 @@ The rules proved for every step:
 - **`board.c` is not proved.** The proofs model the board as "any value": any counts, any clock, any
   byte. They check what the firmware does with those values. The registers, the timer and UART
   interrupts, and the watchdog are trusted.
-- **Timing is assumed, not proved.** "Stops within 160 ticks after the timeout" becomes "within
-  0.8 s" only because `board_wait_for_tick` really ticks at 200 Hz. So from the last valid F or B,
-  the duty is exactly zero within 300 ms + 0.8 s, given the brake bound of 0.25 m/s² in `params.c`.
+- At the 0.25 m/s² brake limit, the ramp contract gives up to 161 ticks to reach zero after the
+  command timeout. The C test at the speed cap reaches zero on tick 161. At 200 Hz this is
+  0.805 s of braking after the 300 ms timeout. The time assumes the board keeps that tick rate,
+  and the ramp contract still needs the float proof above.
 - **Glue is checked by reading, not by a proof.** `app_poll_uart` (a loop of `parser_feed` and
   `handle`, which joins `parser_step.c` to `app_message.c`) and `main.c`'s loop order are reviewed
   only. The compiler is trusted to compile the C as written.

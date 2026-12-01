@@ -100,8 +100,8 @@ int main(void)
     }
     if (stopping) {
         /* The Pi silent for COMMAND_TIMEOUT_MS, or S#: the ramp heads for zero. With
-         * ramp_wheels_post this means neither target speeds up, the faster one drops by at least
-         * SLOWEST_BRAKE_MPS2 * CONTROL_DT per tick and lands on exactly zero, and then: */
+         * ramp_wheels_post neither target speeds up. The faster target drops by at least
+         * 99.9% of SLOWEST_BRAKE_MPS2 * CONTROL_DT on each tick that does not reach zero. */
         __CPROVER_assert(abs_f(a->ramped.left) <= abs_f(before.ramped.left) &&
                          abs_f(a->ramped.right) <= abs_f(before.ramped.right),
                          "stopping, neither wheel target ever speeds up");

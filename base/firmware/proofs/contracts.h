@@ -100,10 +100,9 @@ static inline float faster(wheel_pair p)
     return l > r ? l : r;
 }
 
-/* The ramp never leaves the safe speed. Heading for zero, neither wheel speeds up, the faster
- * one drops by at least one slowest brake step per tick, and within one step it lands on
- * exactly zero. So from the safe speed a stop takes at most
- * SAFE_WHEEL_SPEED_MPS / (SLOWEST_BRAKE_MPS2 * CONTROL_DT) = 160 ticks (0.8 s). */
+/* The ramp never leaves the safe speed. Heading for zero, neither wheel speeds up. Each
+ * nonzero result reduces the faster wheel by at least 99.9% of the smallest brake step.
+ * Dividing SAFE_LIMIT_MPS by that step and rounding up gives 161 ticks. */
 static inline int ramp_wheels_post(wheel_pair current, wheel_pair target, float brake, wheel_pair out)
 {
     int safe = within(out.left, SAFE_LIMIT_MPS) && within(out.right, SAFE_LIMIT_MPS);

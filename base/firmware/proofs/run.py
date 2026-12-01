@@ -35,7 +35,7 @@ PROOFS = [
 SLOW = [
     ("lemma body_to_wheels: neither wheel passes the cap (plus 2 ulps)",
      ["control_lemmas.c", "../control.c", "--function", "lemma_body_to_wheels"] + CHECKS + FLOAT_CHECKS),
-    ("lemma ramp_wheels: the ramp stays under the safe speed and stops within 160 ticks",
+    ("lemma ramp_wheels: the ramp stays under the safe speed and stops within 161 ticks",
      ["control_lemmas.c", "../control.c", "--function", "lemma_ramp_wheels"] + CHECKS + FLOAT_CHECKS),
 ]
 
