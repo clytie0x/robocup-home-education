@@ -341,7 +341,7 @@ class HmcFlow:
         return [("say", (why + " " if why else "") + "I see %s. Which one?" % bag_choice.describe(self.bags))]
 
     def _pick_close(self, bag, now):
-        self.bag_at, self.bag_top, self.bag_yaw = (float(bag["x"]), float(bag["y"])), None, None
+        self.bag_at, self.bag_top, self.bag_yaw = (bag["x"], bag["y"]), None, None
         self.bag_first, self.picked_close = True, {"colour": bag.get("colour"), "side": bag.get("side")}
         self.looking = False
         return [("say", "Okay, the %s bag." % bag.get("colour", ""))] + self._goto(PICKING, now)
@@ -350,12 +350,27 @@ class HmcFlow:
         import bag_choice  # noqa: PLC0415
         self.looking, self.deadline = False, None
         try:
-            bags = json.loads(text).get("bags") if code == "OK" else None
-        except ValueError:
-            bags = None
+            report = json.loads(text) if code == "OK" else None
+        except (ValueError, RecursionError):
+            report = None
+        bags = report.get("bags") if isinstance(report, dict) else None
         if not isinstance(bags, list):
             return self._point_instead(now, "I could not look at the bags.")
-        self.bags = [b for b in bags if isinstance(b, dict) and b.get("ok")]
+        self.bags = []
+        for bag in bags:
+            if not isinstance(bag, dict) or bag.get("ok") is not True:
+                continue
+            if not all(isinstance(bag.get(key), str) for key in ("colour", "side")):
+                continue
+            x, y = bag.get("x"), bag.get("y")
+            if isinstance(x, bool) or isinstance(y, bool):
+                continue
+            try:
+                x, y = float(x), float(y)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(x) and math.isfinite(y):
+                self.bags.append(dict(bag, x=x, y=y))
         if not self.bags:
             return self._point_instead(now, "I see no bag near me.")
         idx, why = bag_choice.choose(self.bags, **self.wanted)
