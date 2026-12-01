@@ -328,7 +328,12 @@ class HmcFlow:
     def _point_instead(self, now, why):
         """No bag to choose here: the Pi's pointing, as bag first without the camera."""
         self.looking, self.deadline = False, None
-        return [("say", why)] + self._bag_first(now)
+        out = [("say", why)] + self._bag_first(now)
+        if self.state == CHOOSING:  # the base link blocked pointing, so a fresh request can look again
+            self.bag_first, self.remeasured = False, False
+            self.bags, self.wanted = [], {}
+            out += self._goto(READY, now)
+        return out
 
     def _which(self, now, why=""):
         """Say the bags and ask which one ('no red bag' -> 'I do not see a red bag.', 'more than one ...' as is)."""

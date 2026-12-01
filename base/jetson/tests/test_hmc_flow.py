@@ -1384,6 +1384,26 @@ class ChoosingTest(unittest.TestCase):
         out = self.f.on_tick(1.0 + hmc_flow.LOOK_TIMEOUT + 0.1)
         self.assertEqual(actions(out), ["follow_me", "wait", "find_bag"])
 
+    def test_a_camera_fallback_without_a_base_link_releases_the_choice(self):
+        for link in ("unknown", "lost"):
+            for report in ("bags_seen|FAILED|no frame", seen(), None):
+                with self.subTest(link=link, report=report):
+                    self.f = HmcFlow(use_arm=True)
+                    self.f.start(0.0)
+                    if link == "lost":
+                        self.f.on_event("base_link_ok", 0.1)
+                    self.assertEqual(actions(self.carry()), ["look_bags"])
+                    if link == "lost":
+                        self.f.on_event("base_link_lost", 1.5)
+                    if report is not None:
+                        out = self.f.on_event(report, 2.0)
+                    else:
+                        out = self.f.on_tick(2.0 + hmc_flow.LOOK_TIMEOUT)
+                    self.assertEqual(actions(out), [])
+                    self.assertEqual(self.f.state, READY)
+                    self.assertEqual(actions(self.f.on_event("base_link_ok", 20.0)), [])
+                    self.assertEqual(actions(self.carry(21.0)), ["look_bags"])
+
     def test_stop_cancels_the_choice(self):
         self.carry()
         self.f.on_event(seen(BLUE_L, RED_R), 2.0)
