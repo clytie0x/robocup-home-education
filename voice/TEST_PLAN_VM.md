@@ -10,7 +10,7 @@ User speaks Thai: report results in Thai. Code/commands in English.
 - `sudo` needs a password: ask the user to run sudo commands themselves (prefix `!`).
 
 ## Rules for running tests
-- Run every long-lived process in the background and log to `~/va_test/logs/<name>.log`; kill them all at the end (`pkill -f turtlesim_node; pkill -f command_bridge_node; pkill -f llm_node`).
+- Run every long-lived process in the background and log to `~/va_test/logs/<name>.log`; kill them all at the end (`pkill -f turtlesim_node; pkill -f command_bridge_node; pkill -f llm_node; pkill -f flow_node`).
 - turtlesim needs a display. Run it headless: `QT_QPA_PLATFORM=offscreen ros2 run turtlesim turtlesim_node`.
 - Verify motion from `/turtle1/pose` (x, y, theta), not by looking. Read a pose with:
   `ros2 topic echo --once /turtle1/pose`
@@ -51,12 +51,13 @@ Defaults in the bridge: default_speed 0.15, max_speed 0.3, turn_speed 0.6 rad/s,
 | 1.4 | move_backward distance 0.5 | x decreases ≈0.5 |
 | 1.5 | move_forward distance 10, speed 5 | clamped: moves ≈2.0 at 0.3 → finishes in ≈6.7 s |
 | 1.6 | 1.5 then `stop` after 2 s | moved clearly < 2.0, state `stopped`, turtle stays still afterwards |
-| 1.7 | go_to target kitchen | no motion, state `go_to not implemented yet` |
+| 1.7 | go_to target kitchen (send during a timed move) | turtle stops, state `I cannot go to named places without navigation.` |
 | 1.8 | `not json` (raw string) | warning `bad command` in bridge.log, node still alive (`ros2 node list`) |
 | 1.9 | move_forward with no params | uses defaults: distance 0.5 at 0.15 |
 | 1.10 | drop_bag (send during a move_forward 2.0) | turtle stops immediately, one `std_msgs/Empty` on `/robot/drop_bag` (`ros2 topic echo /robot/drop_bag`), state `bag dropped` |
+| 1.11 | look_at target table (send during a timed move) | turtle stops, state `I cannot aim the camera at named objects.` |
 
-## Level 2: llm_node (in VM) → Jetson LLM → bridge → turtlesim
+## Level 2: llm_node (in VM) → Jetson LLM → flow → bridge → turtlesim
 Precondition (user does this, needs the Jetson password): on the Jetson `~/robot_voice/scripts/start_servers.sh`; in a separate VM terminal keep open:
 ```bash
 ssh -N -L 8081:127.0.0.1:8081 robotpsu@192.168.31.137
@@ -66,6 +67,7 @@ Check: `curl -s http://127.0.0.1:8081/health` → `{"status":"ok"}`. If it fails
 Start (turtlesim + bridge as in level 1), plus:
 ```bash
 ros2 run voice_assistant llm_node > ~/va_test/logs/llm.log 2>&1 &
+ros2 run voice_assistant flow_node > ~/va_test/logs/flow.log 2>&1 &
 ros2 topic echo /llm/response > ~/va_test/logs/llm_response.log 2>&1 &
 ```
 Send:
@@ -82,13 +84,16 @@ Wait for the `llm_node` log line `(x.xx s) action=...` before the next sentence.
 | 2.4 | Turn right a little | turn, angle negative (check the sign) |
 | 2.5 | Go back half a meter slowly | move_backward, distance 0.5, low speed |
 | 2.6 | Stop! | stop |
-| 2.7 | Go to the kitchen | go_to, target kitchen |
+| 2.7 | Go to the kitchen | `go_to` intent for kitchen; flow says `I cannot go to named places without navigation.` |
 | 2.8 | What is the weather today? | none, does not invent weather |
 | 2.9 | Fly to the moon | none (must not invent an action) |
 | 2.11 | Drop the bag / Put the bag down / Release it | drop_bag (all three phrasings) |
 | 2.12 | Pick up the bag / Help me carry this bag | carry_bag (fast path), not drop_bag |
 | 2.13 | Don't drop the bag | not drop_bag (negation skips the keyword fast path) |
 | 2.10 | Move forward two meters then turn around | note what it does (only one action per reply is supported) |
+| 2.14 | Look at the table | `look_at` intent for table; flow says `I cannot aim the camera at named objects.` |
+
+For 2.7 and 2.14, start with the flow listening and the turtle idle. Check `/robot/intent` and `/tts/say` and confirm that the flow publishes no `/robot/command` and the turtle stays still.
 
 Also check: every `/llm/response` parses as JSON with keys reply/action/params; reply ≤ 2 sentences, no markdown/emoji.
 Run 2.2–2.4 three times each to check consistency.
