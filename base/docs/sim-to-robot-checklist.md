@@ -1,12 +1,18 @@
 # From the simulation to the real robot: what is still needed
 
-Date: 2026-11-13. The simulation (`hmc/`) now earns 1115 of 1115 in every run of the
-realism ladder's last step: real base limits at 0.5 m/s top speed, realistic noise,
-10 passers-by, the robot's sensor model, and calibrated odometry with scan-match
-corrections (`python -m hmc.ladder --seeds 10 --speed 0.5`, evidence in
-`hmc/docs/evidence/help-me-carry-slice2/robustness/`). This page lists what the real robot
-must have before that result can mean anything on the floor. A simulation result is not
-a hardware result.
+Updated 2026-12-02. The 2026-11-13 ladder result of 1115 points used a simulated
+0.5 m/s top speed. The measured base cap is 0.12 m/s in
+[`params.json`](../params.json). The hardware assessment's 0.12 m/s simulation
+reported 60 timeouts in 60 runs. The original ladder runs `hmc.task.Task`;
+the Pi console runs `hmc.flow.HmcFlow`. See the
+[hardware assessment](hardware-assessment-2026-11-13.md) for the earlier speed
+comparison and [field results](field-results.md) for evidence from the robot.
+
+The [0.12 m/s study](../../hmc/docs/evidence/hmc-speed-012/results.md) averaged
+512.50 points in 360 held-out cases. All 360 timed out at 300 s. Two alternative
+queue policies tied on development, so the held-out runs used the baseline.
+The study uses the simulated follower and queue, with `HmcFlow` for some
+transitions. It leaves the Pi's executive and field acceptance criteria in place.
 
 Rows of sections 1 to 3 updated 2026-11-21 from `base/docs/hardware-assessment-2026-11-13.md` and the code.
 

@@ -11,6 +11,17 @@
 **Spec:** `base/docs/superpowers/specs/2026-11-13-person-follow-design.md`
 **Hardware facts:** `base/docs/hardware-assessment-2026-11-13.md`
 
+## Status reviewed on 2026-12-02
+
+The [hardware assessment](../../hardware-assessment-2026-11-13.md) establishes
+the 0.12 m/s measured cap. The higher speed rungs in Task 2 are superseded.
+[Field results](../../field-results.md) records follow distances and failures,
+including the farthest displacement of 6.96 m and a longest path of 17.29 m.
+Those historical runs do not cover the full indoor and outdoor matrix.
+Leave its field checks open until there is a per-criterion result. The
+[console executive](../../../pi/console.py) now handles voice and return
+alongside the follow loop.
+
 ## Global Constraints
 
 - Repository root is `C:\Users\teera\dev\robocup-home-education`. Work on a new branch `feature/person-follow` cut from `feature/help-me-carry-slice2`. Commit locally only. Do not push, merge, force-push or delete files or branches.

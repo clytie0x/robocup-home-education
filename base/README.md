@@ -35,6 +35,10 @@ The same in base/jetson, base/firmware/tools, base/pc/virtual_operator and voice
 scipy is required for the jetson camera fit and the arm tests. On the Pi, without pytest:
 `.venv/bin/python -m unittest discover -s tests`.
 
+The virtual-operator tests run Bash scripts. On Windows, put Git for Windows'
+`bin` directory first on PATH for that test run. The System32 Bash launcher
+needs a WSL distribution with Bash installed.
+
 On Windows, pytest skips the Jetson agent and arm webcam tests because their imports require
 `fcntl`. Run both suites with those modules enabled in Docker Desktop. From the repo root in PowerShell:
 

@@ -4,32 +4,31 @@ The record of what the robot really did. Every plan since 2026-11-13 points here
 the commit the robot ran (`~/hmc-base/VERSION.json`), what was run, and the numbers. Claims without a log, an
 image or a measured number stay out.
 
-## Start here: the state on 2026-11-21 at 15:30, for whoever goes to the lab next
+## Start here
 
-- **The robot runs 4934b53. main is newer (PR #35: the bag pointing ends at once as NO_OPERATOR when nobody is there to
-  point) and is not deployed yet.** At about 15:20 the Jetson and the Pi stopped answering over Tailscale. The
-  Tailscale admin page still showed them online. A laptop off the lab network checked its own side (it reached the
-  Singapore relay and its other peers), but no handshake with either robot ever completed.
-- **First, at the lab: get the robots back online.** On the Jetson and the Pi, from a computer on the lab Wi-Fi:
-  1. `ping -c 3 8.8.8.8` and `curl -sI https://controlplane.tailscale.com`. A university portal page instead of a
-     normal answer means the portal login has to be done again.
-  2. `tailscale netcheck` should list a "Nearest DERP" with a time.
-  3. `sudo systemctl restart tailscaled` on both.
-- **Then deploy main** from a laptop that has the repo, as `base/tools/deploy.sh` says:
-  1. read `~/hmc-base/VERSION.json` on the Pi (4934b53 is expected);
-  2. check that nobody uses the robot (no console job, the arm at rest);
-  3. run `base/tools/deploy.sh --dry-run`, then `base/tools/deploy.sh`. No `--params`: `params.json` did not change;
-  4. restart only the Pi console, with `kill -TERM` of `console.py` (`run_console.sh` starts it again), because
-     `hmc/flow.py` changed and the executive lives in the console. The Jetson needs no restart;
-  5. add the deploy to the table below.
-- **Then the robot checks**, in the order of "Next robot checks" below, with the owner and helpers there. The plan
-  the work follows, with the status of every item, is
-  `base/docs/superpowers/plans/2026-11-21-help-me-carry-real-robot.md`.
-- **The arm.** The owner asked for one base, so the arm PRs #21, #25, #26 and #30 were merged into main on 2026-11-21
-  before the pick check. main is now the only branch. The Jetson's arm already runs #26's code (copied there on
-  2026-11-21 at 00:05). #30 (the honest lift check, the Xtion images kept, letting go after a put-down collision) is
-  in main but not on the arm yet. Put it there with `base/tools/deploy.sh --arm` (it builds the arm packages; the
-  running arm stack keeps the old code until it is restarted), then do the pick check (item 4).
+On 2026-12-01 the laptop's Tailscale status showed both robot computers offline,
+last seen 2026-11-27. The latest deployment confirmed in this record is
+`4934b53` on 2026-11-21. The later arm and pointing checks below do not
+identify the two hosts' current versions. Read `~/hmc-base/VERSION.json` on
+the Pi and `~/hmc-follow/VERSION.json` on the Jetson once they are reachable.
+
+Recover the network on site and check that no one is using the robot before
+deploying. Verify that the console has no active job and the arm is at rest.
+Use [the deployment script](../tools/deploy.sh) and record the version and
+running processes in the deploy table. The [mission plan](superpowers/plans/2026-11-21-help-me-carry-real-robot.md)
+tracks code and field checks.
+
+## 2026-11-24 and 2026-11-27 observations
+
+- On 2026-11-24, two arm picks marked `SUCCESS_UNVERIFIED` dropped the bag.
+  The arm obscured the front camera in its hold pose. The saved hold images
+  can check later reports with the same status. [Arm notes](../../arm/README.md#ปัญหาที่เคยเจอบนหุ่น-อ่านก่อนทดสอบ)
+- On 2026-11-27, COCO scored 0.00–0.06 on the blue and pink bags on the front
+  camera. The tuned v3 model gave 0.53–0.83, against the arm threshold of 0.12.
+  [Arm defaults](../../arm/so100_driver/so100_driver/pick_place_node.py)
+- At 19:09 on 2026-11-27 the spoken side did not reach the Pi. The front
+  camera saw no steady pointing in two 20 s attempts. PR #49 added a fallback
+  that uses the spoken side. [Pointing](pointing.md)
 
 ## 2026-11-21: review of the robot's logs since 2026-11-14
 
