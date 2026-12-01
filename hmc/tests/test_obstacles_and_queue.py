@@ -187,19 +187,7 @@ def test_a_wall_blocks_the_view():
     assert see_operator(world) is None
 
 
-# The Eindhoven queue is on a knife edge since the speed limits came in: whether the robot
-# gets within 2 m of the last person depends on small timing changes. It is measured by
-# `python -m hmc.robustness` instead of being forced to pass here.
-EINDHOVEN_QUEUE = pytest.mark.xfail(
-    reason="Eindhoven queue join is marginal", strict=False
-)
-MAP_CASES = [
-    pytest.param(m, marks=EINDHOVEN_QUEUE) if m == "eindhoven2024" else m
-    for m in sorted(MAPS)
-]
-
-
-@pytest.mark.parametrize("map_name", MAP_CASES)
+@pytest.mark.parametrize("map_name", sorted(MAPS))
 @pytest.mark.parametrize("bag", ["red", "blue", "green"])
 def test_every_map_and_bag_earns_everything_without_touching_anything(map_name, bag):
     closest = []
