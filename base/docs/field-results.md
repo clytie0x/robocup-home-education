@@ -27,8 +27,8 @@ tracks code and field checks.
   camera. The tuned v3 model gave 0.53–0.83, against the arm threshold of 0.12.
   [Arm defaults](../../arm/so100_driver/so100_driver/pick_place_node.py)
 - At 19:09 on 2026-11-27 the spoken side did not reach the Pi. The front
-  camera saw a person for only part of the window, and the selection ended
-  `NO_BAG`. The side handling was later changed in PR #49. [Pointing](pointing.md)
+  camera saw no steady pointing in two 20 s attempts. PR #49 added a fallback
+  that uses the spoken side. [Pointing](pointing.md)
 
 ## 2026-11-21: review of the robot's logs since 2026-11-14
 
