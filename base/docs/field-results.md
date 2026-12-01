@@ -95,3 +95,12 @@ In this order; each one is written up here with its logs.
    bag model v5 (`base/jetson/tools/capture_front.py`).
 7. The staged tests of the plan: follow 10 m, pointing 10 times, approach and pick 10 times, the way back with
    the bag 5 times, each obstacle 3 times, the queue 3 times, then the full task 3 times on the 5:00 clock.
+
+## Field trials
+
+Use the [lab procedure](lab-day.md) to run F1–F7. Add one row per trial with
+the run ID, measurements and a private evidence location. Record the actual
+current commit from each host, including the running version if different.
+
+| Date | Trial | Run ID | Pi / Jetson commit | Result | Measurements and private evidence |
+|---|---|---|---|---|---|

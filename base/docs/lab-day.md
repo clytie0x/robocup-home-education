@@ -73,16 +73,21 @@ ssh "$pi" 'cd ~/hmc-base && .venv/bin/python tools/sensor_check.py --floor --out
    Use 2 cm as a check before applying a candidate file.
 
 ```bash
-mkdir -p ./lab-private/cal
-python -c 'import json; from pathlib import Path; p=Path("docs/calibration/front-camera-2026-11-20-discs/front_camera_2026-11-20.json"); d=json.loads(p.read_text()); out=Path("lab-private/cal/discs.json"); out.open("x", encoding="utf-8").write(json.dumps({"frames": [], "dist_model": d["dist_model"], "dist": d["dist"]}))'
-python base/jetson/tools/front_cam_bag_cal.py discs --session ./lab-private/cal/discs.json --name d1 --layout '50:-20,0,20;80:-20,0,20'
-python base/jetson/tools/front_cam_bag_cal.py discs --session ./lab-private/cal/discs.json --name d2 --layout '55:-25,0,25;90:-25,0,25'
+lab="$HOME/robocup-lab/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$lab/cal"
+python -c 'import json, sys; from pathlib import Path; p=Path("docs/calibration/front-camera-2026-11-20-discs/front_camera_2026-11-20.json"); d=json.loads(p.read_text()); out=Path(sys.argv[1]); out.open("x", encoding="utf-8").write(json.dumps({"frames": [], "dist_model": d["dist_model"], "dist": d["dist"]}))' "$lab/cal/discs.json"
+python base/jetson/tools/front_cam_bag_cal.py discs --session "$lab/cal/discs.json" --name d1 --layout '50:-20,0,20;80:-20,0,20'
+python base/jetson/tools/front_cam_bag_cal.py discs --session "$lab/cal/discs.json" --name d2 --layout '55:-25,0,25;90:-25,0,25'
 read -r -p 'Measured F-to-LiDAR offset in metres: ' f_front
 read -r -p 'Measured LiDAR x offset in metres: ' lidar_x
-python base/jetson/tools/front_cam_bag_cal.py fit ./lab-private/cal/discs.json --f-from-lidar "$f_front" --lidar-x "$lidar_x" --write ./lab-private/cal/front_camera.json
+python base/jetson/tools/front_cam_bag_cal.py fit "$lab/cal/discs.json" --f-from-lidar "$f_front" --lidar-x "$lidar_x" --write "$lab/cal/front_camera.json"
 ```
 
-Inspect the detected disk overlays and the fitted JSON. Use the calibrated fisheye
+Inspect the detected disk overlays and the fitted JSON. The detector refuses a
+layout if extra red objects are in the picture. If that happens, keep the
+original frame and make a copy with those objects masked out. Run the same
+`discs` command with `--image` pointing at the copy. Keep all calibration disks
+visible and leave their pixels unmodified. Use the calibrated fisheye
 intrinsics when the same lens and resolution can be verified. If the disc fit is
 underdetermined, or its candidate changes model or intrinsics without fresh
 evidence, keep the existing robot calibration and rerun the procedure with the
@@ -95,13 +100,13 @@ front camera floor error in [field results](field-results.md).
 Collect 30–40 distinct frames per bag with the robot parked: the pink gift bag,
 the Universiti Malaya paper bag, and the previously used bag. Include upright and
 fallen poses, both sides, lighting changes, several distances, and a separate
-empty-floor group. Keep all images out of the public repository.
+empty-floor group. The commands below store images, logs and labels under the laptop's home directory.
 
 ```bash
-python base/jetson/tools/capture_front.py ./lab-private/pink --every 1 --min-diff 3
-python base/jetson/tools/capture_front.py ./lab-private/um --every 1 --min-diff 3
-python base/jetson/tools/capture_front.py ./lab-private/previous --every 1 --min-diff 3
-python base/jetson/tools/capture_front.py ./lab-private/empty --every 1 --min-diff 3
+python base/jetson/tools/capture_front.py "$lab/pink" --every 1 --min-diff 3
+python base/jetson/tools/capture_front.py "$lab/um" --every 1 --min-diff 3
+python base/jetson/tools/capture_front.py "$lab/previous" --every 1 --min-diff 3
+python base/jetson/tools/capture_front.py "$lab/empty" --every 1 --min-diff 3
 ```
 
 Stop each capture with Ctrl-C before moving on. Label the bags and handles in
@@ -113,11 +118,11 @@ frames.
 ```bash
 read -r -p 'Local v3 ONNX: ' v3
 read -r -p 'Local v5 ONNX: ' v5
-mkdir -p ./lab-private/empty-labels
+mkdir -p "$lab/empty-labels"
 for bag in pink um previous; do
-  python base/jetson/tools/eval_bag_seg.py "./lab-private/$bag" --labels "./lab-private/$bag-labels" --out "./lab-private/$bag-overlays" --report "./lab-private/$bag-scores.json" --model "$v3" --model "$v5"
+  python base/jetson/tools/eval_bag_seg.py "$lab/$bag" --labels "$lab/$bag-labels" --out "$lab/$bag-overlays" --report "$lab/$bag-scores.json" --model "$v3" --model "$v5"
 done
-python base/jetson/tools/eval_bag_seg.py ./lab-private/empty --labels ./lab-private/empty-labels --out ./lab-private/empty-overlays --model "$v3" --model "$v5"
+python base/jetson/tools/eval_bag_seg.py "$lab/empty" --labels "$lab/empty-labels" --out "$lab/empty-overlays" --model "$v3" --model "$v5"
 ```
 
 Keep the existing v3 engine unless the v5 candidate met its offline gates and
@@ -182,10 +187,10 @@ runs and must include the matching task start.
 ```bash
 read -r -p 'Run ID shown in the console: ' run
 read -r -p 'Trial (F1 through F7): ' trial
-mkdir -p "./lab-private/$run"
-scp "$pi:~/hmc-base/logs/$run/events.jsonl" "./lab-private/$run/"
-scp "$pi:~/hmc-base/logs/console/commands.jsonl" "./lab-private/$run/"
-python base/tools/check_field_run.py "$trial" "./lab-private/$run/events.jsonl" "./lab-private/$run/commands.jsonl" "./lab-private/$run/observations.json"
+mkdir -p "$lab/$run"
+scp "$pi:~/hmc-base/logs/$run/events.jsonl" "$lab/$run/"
+scp "$pi:~/hmc-base/logs/console/commands.jsonl" "$lab/$run/"
+python base/tools/check_field_run.py "$trial" "$lab/$run/events.jsonl" "$lab/$run/commands.jsonl" "$lab/$run/observations.json"
 ```
 
 Create `observations.json` before the last command. All cases require
