@@ -17,6 +17,17 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
 
 import eval_bag_seg as ev  # noqa: E402
 
+
+def test_report_keeps_each_instance_match_and_empty_frame_count():
+    score = ev.Score()
+    mask = np.ones((4, 4), dtype=bool)
+    detections = [(0, 0.9, (0, 0, 4, 4), mask)]
+    assert score.add([(0, mask)], detections) == {"bag_ious": [1.0], "false_bags": 0}
+    assert score.add([], detections) == {"bag_ious": [], "false_bags": 1}
+    assert score.summary() == {
+        "matched_bags": 1, "labelled_bags": 1, "mean_iou": 1.0, "false_bags": 1, "empty_frames": 1,
+    }
+
 N = 6300
 A = (160, 120, 320, 240)  # x1 y1 x2 y2 in input px: prototype 0 is on here
 B = (400, 320, 600, 440)  # prototype 1

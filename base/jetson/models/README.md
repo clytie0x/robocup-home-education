@@ -137,3 +137,7 @@ they are on the owner's laptop as split zips (join the parts into one zip to rea
   runs the models on onnxruntime CPU (frame resized to 640 x 480, RGB / 255), prints each frame's bag and handle
   scores and, with YOLO-seg labels, each model's bag recall and mean mask IoU at IoU 0.5 and its false bags on frames
   with no bag; it writes contact sheets.
+
+Add `--report REPORT.json` with `--labels` to save each matched instance's mask IoU and the empty-frame counts.
+The arm and bag choice read the same optional `~/hmc-follow/bag-model.json` on the Jetson. With no file, both
+request `bag11n-seg-v3_480x640.engine`. See the [lab procedure](../../docs/lab-day.md) for testing and changing it.
