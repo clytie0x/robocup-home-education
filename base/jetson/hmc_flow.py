@@ -360,7 +360,8 @@ class HmcFlow:
         for bag in bags:
             if not isinstance(bag, dict) or bag.get("ok") is not True:
                 continue
-            if not all(isinstance(bag.get(key), str) for key in ("colour", "side")):
+            side = bag.get("side")
+            if not isinstance(bag.get("colour"), str) or (side is not None and not isinstance(side, str)):
                 continue
             x, y = bag.get("x"), bag.get("y")
             if isinstance(x, bool) or isinstance(y, bool):
@@ -370,7 +371,7 @@ class HmcFlow:
             except (TypeError, ValueError, OverflowError):
                 continue
             if math.isfinite(x) and math.isfinite(y):
-                self.bags.append(dict(bag, x=x, y=y))
+                self.bags.append(dict(bag, x=x, y=y, side=side))
         if not self.bags:
             return self._point_instead(now, "I see no bag near me.")
         idx, why = bag_choice.choose(self.bags, **self.wanted)

@@ -21,6 +21,7 @@ Contact sheets: SHEETS_DIR/sheet_N.jpg, a row per frame, a tile per model, SHEET
 """
 import argparse
 import glob
+import json
 import os
 import sys
 import zipfile
@@ -136,15 +137,24 @@ class Score:
         truth = [m for c, m in labels if c == 0]
         preds = [d[3] for d in dets if d[0] == 0]
         if truth:
-            self.ious.extend(match_ious(truth, preds))
-        else:
-            self.false += len(preds)
-            self.empty += 1
+            ious = match_ious(truth, preds).tolist()
+            self.ious.extend(ious)
+            return {"bag_ious": ious, "false_bags": 0}
+        self.false += len(preds)
+        self.empty += 1
+        return {"bag_ious": [], "false_bags": len(preds)}
+
+    def summary(self):
+        ious = np.array(self.ious)
+        return dict(matched_bags=int((ious >= MATCH_IOU).sum()), labelled_bags=len(ious),
+                    mean_iou=float(ious.mean()) if len(ious) else 0.0, false_bags=self.false,
+                    empty_frames=self.empty)
 
     def line(self, name):
-        ious = np.array(self.ious)
+        result = self.summary()
         return "%s: bag recall %d/%d, mean mask IoU %.2f, false bags %d on %d frames with no bag" % (
-            name, int((ious >= MATCH_IOU).sum()), len(ious), ious.mean() if len(ious) else 0.0, self.false, self.empty)
+            name, result["matched_bags"], result["labelled_bags"], result["mean_iou"],
+            result["false_bags"], result["empty_frames"])
 
 
 def draw(img, dets, label):
@@ -164,11 +174,14 @@ def main(argv=None):
     ap.add_argument("--model", action="append", required=True, help="model.onnx or archive.zip:member.onnx; repeat")
     ap.add_argument("--labels", help="folder of YOLO-seg .txt labels named like the frames")
     ap.add_argument("--out", required=True, help="folder for the contact sheets (made when missing)")
+    ap.add_argument("--report", help="write per-frame matches and model totals to JSON (requires --labels)")
     a = ap.parse_args(argv)
+    if a.report and not a.labels:
+        ap.error("--report requires --labels")
     frames = sorted(f for f in glob.glob(os.path.join(a.frames, "*")) if f.lower().endswith((".jpg", ".jpeg", ".png")))
     if not frames:
         sys.exit("no .jpg / .png frames in %s" % a.frames)
-    models = [(*load_model(s), Score()) for s in a.model]
+    models = [(*load_model(s), Score(), []) for s in a.model]
     rows = []
     for f in frames:
         bgr = cv2.imread(f)
@@ -180,13 +193,15 @@ def main(argv=None):
         if a.labels:
             labels = read_labels(os.path.join(a.labels, os.path.splitext(os.path.basename(f))[0] + ".txt"))
         line, tiles = [os.path.basename(f)], []
-        for name, sess, score in models:
+        for name, sess, score, frame_scores in models:
             out, protos = sorted(sess.run(None, {sess.get_inputs()[0].name: x}), key=np.ndim)
             dets = decode(out, protos)
             bags, handles = ([round(d[1], 2) for d in dets if d[0] == c] for c in (0, 1))
             line.append("%s bag %s handle %s" % (name, bags, handles))
             if labels is not None:
-                score.add(labels, dets)
+                frame_result = score.add(labels, dets)
+                if a.report:
+                    frame_scores.append(dict(frame=os.path.basename(f), **frame_result))
             tiles.append(cv2.resize(draw(img, dets, name), TILE))
         print(" | ".join(line), flush=True)
         rows.append(np.hstack(tiles))
@@ -195,8 +210,16 @@ def main(argv=None):
         cv2.imwrite(os.path.join(a.out, "sheet_%d.jpg" % (i // SHEET_ROWS)), np.vstack(rows[i:i + SHEET_ROWS]))
     print("%d contact sheets in %s" % ((len(rows) + SHEET_ROWS - 1) // SHEET_ROWS, a.out))
     if a.labels:
-        for name, _sess, score in models:
+        for name, _sess, score, _frame_scores in models:
             print(score.line(name))
+    if a.report:
+        report = {"confidence": CONF, "match_iou": MATCH_IOU, "models": [
+            dict(model=name, frames=frame_scores, **score.summary())
+            for name, _sess, score, frame_scores in models
+        ]}
+        with open(a.report, "w", encoding="utf-8") as output:
+            json.dump(report, output, indent=2)
+            output.write("\n")
 
 
 if __name__ == "__main__":

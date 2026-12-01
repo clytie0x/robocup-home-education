@@ -92,6 +92,15 @@ In this order; each one is written up here with its logs.
 5. Calibration: the Xtion lens height (`camera_height`, 0.07 in `params.json` against about 0.105 in the docs),
    the LiDAR plane height, and the front camera's file (`~/hmc-follow/front_camera.json`).
 6. 30 to 40 front camera frames of every bag (standing, lying, several distances, a few empty floors) for the
-   bag model v5 (`base/jetson/tools/capture_front.py`).
+   next held-out front-camera comparison (`base/jetson/tools/capture_front.py`).
 7. The staged tests of the plan: follow 10 m, pointing 10 times, approach and pick 10 times, the way back with
    the bag 5 times, each obstacle 3 times, the queue 3 times, then the full task 3 times on the 5:00 clock.
+
+## Field trials
+
+Use the [lab procedure](lab-day.md) to run F1–F7. Add one row per trial with
+the run ID, measurements and a private evidence location. Record the actual
+current commit from each host, including the running version if different.
+
+| Date | Trial | Run ID | Pi / Jetson commit | Result | Measurements and private evidence |
+|---|---|---|---|---|---|

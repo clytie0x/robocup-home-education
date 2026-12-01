@@ -137,3 +137,40 @@ they are on the owner's laptop as split zips (join the parts into one zip to rea
   runs the models on onnxruntime CPU (frame resized to 640 x 480, RGB / 255), prints each frame's bag and handle
   scores and, with YOLO-seg labels, each model's bag recall and mean mask IoU at IoU 0.5 and its false bags on frames
   with no bag; it writes contact sheets.
+
+Add `--report REPORT.json` with `--labels` to save each labelled instance's mask IoU (0 when missed) and the empty-frame counts.
+The arm and bag choice read the same optional `~/hmc-follow/bag-model.json` on the Jetson. With no file, both
+request `bag11n-seg-v3_480x640.engine`. See the [lab procedure](../../docs/lab-day.md) for testing and changing it.
+
+## v5 CPU experiment, 2026-12-02
+
+The local model archive `robocup-models/bags-2026-12-01` holds the 480×640
+ONNX, training runs, SHA-256 manifest and per-frame evaluation. The ONNX
+SHA-256 is `916129f0df367f430cbad2fed4b6b60c6eff9f632fc3a6e9a06fb7343929a908`.
+Training started from n-v3 and used eight CPU epochs. The initial one-epoch
+benchmark took 128.5 s.
+
+| Held-out data at mask IoU 0.5 | n-v3 | n-v5 |
+|---|---:|---:|
+| Pink gift bag, phone | 2/6 | 6/6 |
+| Universiti Malaya bag, phone | 0/9 | 6/9 |
+| DS4 bags, older camera | 118/132 | 82/132 |
+| Second red bag in labelled DS4 frames | 34/34 | 0/34 |
+| False bag masks in seven phone floor crops | 0 | 2 |
+| False bag masks in eleven confirmed-empty DS4 frames | 3 | 1 |
+
+Four additional DS4 frames have no bag polygons where the archived colour
+mapping lists a red2 instance. The red2 comparison uses the 34 instances
+with polygons. The two models were evaluated on the same labels.
+The candidate failed the offline gates. Leave v3 selected and collect data on
+the robot's current front camera before considering a switch.
+
+The local archive's `PROVENANCE.md` names the held-out bursts, DS4 split and
+training settings. The annotation file `reproduce/bag-work/phone-polygons.txt`
+has SHA-256 `5b46247c88f647470300ea89fa92a776c3dd9e6ee54dd3505d245bbadcb7503d`.
+Use the evaluator from this checkout with both archived ONNX files. For each
+of the `pink`, `um`, `ds4` and `empty` held-out directories use its images and labels.
+
+```bash
+python base/jetson/tools/eval_bag_seg.py "$group/images" --model "$v3" --model "$v5" --labels "$group/labels" --out "$out/overlays" --report "$out/metrics.json"
+```

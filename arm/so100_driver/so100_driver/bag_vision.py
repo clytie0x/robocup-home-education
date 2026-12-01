@@ -17,9 +17,11 @@ the whole frame was taking 35-48% of it.
 Floor & lift checks (foot_y, floor_mask, lifted) estimate the floor color adaptively from the frame borders in Lab
 space rather than assuming a cyan floor or a pink/red bag.
 """
+import json
 import logging
 import math
 import os
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -32,6 +34,7 @@ SEG_IOU = 0.45
 DEFAULT_SEG_ENGINE = os.path.expanduser("~/hmc-follow/models/yolo11s-seg_480x640.engine")
 # bag11s-seg-v2 was never on the Jetson (2026-11-27: only bag11n-seg-v3 is), so 'tuned' always fell back to coco
 DEFAULT_TUNED_ENGINE = os.path.expanduser("~/hmc-follow/models/bag11n-seg-v3_480x640.engine")
+BAG_MODEL_SETTINGS = Path("~/hmc-follow/bag-model.json").expanduser()
 # A gripper is a compact orange part. A red bag's pixels in the same hue are wider than this.
 GRIPPER_MIN_PX = 400
 GRIPPER_MAX_PX = 20000
@@ -45,6 +48,26 @@ def _warn_once(reason):
         _WARNED.add(reason)
         _LOG.warning(reason)
     return reason
+
+
+def bag_model_defaults():
+    """The arm and bag choice read the same optional Jetson settings file."""
+    default_path = os.environ.get("SO100_BAG_TUNED_ENGINE") or DEFAULT_TUNED_ENGINE
+    defaults = ("tuned", os.path.expanduser(default_path))
+    try:
+        settings = json.loads(BAG_MODEL_SETTINGS.read_text(encoding="utf-8"))
+        model = settings.get("model", "tuned") if isinstance(settings, dict) else None
+        if model not in ("tuned", "coco"):
+            raise ValueError("model must be tuned or coco")
+        path = settings.get("tuned_engine", defaults[1])
+        if not isinstance(path, str) or not os.path.isabs(os.path.expanduser(path)):
+            raise ValueError("tuned_engine must be an absolute path or start with ~/")
+        return model, os.path.expanduser(path)
+    except FileNotFoundError:
+        return defaults
+    except (OSError, ValueError, RecursionError) as error:
+        _warn_once("could not read %s: %s; using bag model defaults" % (BAG_MODEL_SETTINGS, error))
+        return defaults
 
 
 def resolve_bag_model(model, tuned_engine=None):

@@ -76,23 +76,19 @@ def _iou(a, b):
     return inter / union if union else 0.0
 
 
-def tuned_engine(bv):
-    """The arm team's bag-trained segmenter (class 0 bag, 1 handle): $SO100_BAG_TUNED_ENGINE, their default, else
-    the newest models/bag*-seg*.engine. None when there is none. On 2026-11-19 it found both paper bags in the new
-    camera's frame where the COCO model found none."""
-    import glob  # noqa: PLC0415
-    for path in (os.environ.get("SO100_BAG_TUNED_ENGINE"), getattr(bv, "DEFAULT_TUNED_ENGINE", None)):
-        if path and os.path.isfile(os.path.expanduser(path)):
-            return os.path.expanduser(path)
-    found = sorted(glob.glob(os.path.join(HERE, "models", "bag*-seg*.engine")), key=os.path.getmtime)
-    return found[-1] if found else None
-
-
 def _segmenters(bv):
+    defaults = getattr(bv, "bag_model_defaults", None)  # allow a Jetson deployed before the arm
+    if defaults:
+        model, path = defaults()
+    else:
+        model = "tuned"
+        path = os.environ.get("SO100_BAG_TUNED_ENGINE") or getattr(bv, "DEFAULT_TUNED_ENGINE", None)
+        if not path or not os.path.isfile(os.path.expanduser(path)):
+            path = os.path.join(HERE, "models", "bag11n-seg-v3_480x640.engine")
+    model, path, _reason = bv.resolve_bag_model(model, path)
     out = []
-    tuned = tuned_engine(bv)
-    if tuned:
-        out.append(bv._get_segmenter("tuned", tuned))
+    if model == "tuned":
+        out.append(bv._get_segmenter(model, path))
     out.append(bv._get_segmenter("coco", None))
     return [s for s in out if s is not None]
 
