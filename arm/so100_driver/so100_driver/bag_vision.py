@@ -50,10 +50,14 @@ def _warn_once(reason):
     return reason
 
 
+def _default_tuned_engine():
+    override = os.path.expanduser(os.environ.get("SO100_BAG_TUNED_ENGINE", ""))
+    return override if os.path.isfile(override) else DEFAULT_TUNED_ENGINE
+
+
 def bag_model_defaults():
     """The arm and bag choice read the same optional Jetson settings file."""
-    default_path = os.environ.get("SO100_BAG_TUNED_ENGINE") or DEFAULT_TUNED_ENGINE
-    defaults = ("tuned", os.path.expanduser(default_path))
+    defaults = ("tuned", _default_tuned_engine())
     try:
         settings = json.loads(BAG_MODEL_SETTINGS.read_text(encoding="utf-8"))
         model = settings.get("model", "tuned") if isinstance(settings, dict) else None
@@ -79,7 +83,7 @@ def resolve_bag_model(model, tuned_engine=None):
     name = str(model or "coco").strip().lower()
     if name != "tuned":
         return "coco", None, ""
-    path = os.path.expanduser(tuned_engine or os.environ.get("SO100_BAG_TUNED_ENGINE", DEFAULT_TUNED_ENGINE))
+    path = os.path.expanduser(tuned_engine or _default_tuned_engine())
     if not os.path.isfile(path):
         return "coco", None, _warn_once("tuned bag engine missing (%s); using coco" % path)
     if os.path.getsize(path) == 0:
