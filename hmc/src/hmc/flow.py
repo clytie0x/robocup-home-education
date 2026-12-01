@@ -489,6 +489,7 @@ class HmcFlow:
         self.link_lost_at = None
         self.link_tries = 0
         self.link_stuck = False
+        self._link_retry = None
         self.side_fallback_used = False
         self.return_deadline = None
         self.paused = False
@@ -695,6 +696,7 @@ class HmcFlow:
 
     def _enter(self, state, now, say=None, cmds=None):
         prev = self.state
+        self._link_retry = None
         if prev and prev != state:
             self._log("exit", prev)
         if state in ("FAILED", "ABORTED") and self.anchor is None:
@@ -860,6 +862,40 @@ class HmcFlow:
         self.last_say = REASONS["BASE_LINK_DOWN"]["en"]
         return [("say", self.last_say)]
 
+    def _block_bag_retry(self, code, detail):
+        blocked = self._block_without_link(detail or "find_bag")
+        if blocked is not None:
+            self._link_retry = (code, detail)
+            self.deadline = None  # the previous request has ended; wait for the link
+        return blocked
+
+    def _mark_link_ready(self):
+        self.link_ok = True
+        self.link_lost_at = None
+        self.link_tries = 0
+        self.link_stuck = False
+        if self.reason and self.reason.get("code") == "BASE_LINK_DOWN":
+            self.reason = None
+
+    def _retry_after_link_recovery(self, now):
+        retry, self._link_retry = self._link_retry, None
+        if retry is None or not self.running:
+            return []
+        if self.t0 is not None and now - self.t0 >= self.limit_s:
+            return self._tick(now)
+        code, detail = retry
+        if self.state == "POINTING":
+            if code == "NO_LINK":
+                self.deadline = now + POINT_S
+                params = {"again": True}
+                if self.side:
+                    params["side"] = self.side
+                return [("cmd", {"action": "find_bag", "params": params})]
+            return self._bag("bag_failed", code, detail, {}, now)
+        if self.state == "PICKING":
+            return self._grab("grab_failed", code, detail, now)
+        return []
+
     def _point(self, now, side):
         blocked = self._block_without_link("find_bag")
         if blocked is not None:
@@ -894,13 +930,8 @@ class HmcFlow:
         if name in ("reid_down", "detector_down"):
             return self._finish(now, "REID_DOWN", detail)
         if name == "base_link_ok":
-            self.link_ok = True
-            self.link_lost_at = None
-            self.link_tries = 0
-            self.link_stuck = False
-            if self.reason and self.reason.get("code") == "BASE_LINK_DOWN":
-                self.reason = None
-            return []
+            self._mark_link_ready()
+            return self._retry_after_link_recovery(now)
         if name == "base_link_lost":
             self.link_ok = False
             if self.link_lost_at is None:
@@ -1006,7 +1037,7 @@ class HmcFlow:
             return self._reached(detail, extra, now)
         mapped = _bag_code(code)
         if mapped == "NOT_POINTED" and self.side and not self.side_fallback_used:
-            blocked = self._block_without_link(detail or "find_bag")  # a retry is a find_bag too (4577d60)
+            blocked = self._block_bag_retry(code, detail)
             if blocked is not None:
                 return blocked
             self.side_fallback_used = True
@@ -1017,15 +1048,14 @@ class HmcFlow:
             return [("say", line), ("cmd", {"action": "find_bag", "params": {"side": self.side, "again": True}})]
         if mapped == "NO_LINK":
             self.link_ok = False
-            return self._block_without_link(detail or "find_bag")
+            return self._block_bag_retry(code, detail)
         if mapped in ("REFUSED", "CANCELLED", "BAG_REFUSED"):
             self._set_reason("BAG_REFUSED", detail or code)
             return self._enter("AT_CAR", now, say=REASONS["BAG_REFUSED"]["en"],
                                cmds=[{"action": "wait", "params": {}}])
         if mapped in RETRY_BAG and self.bag_tries < BAG_TRIES:
-            blocked = self._block_without_link(detail or "find_bag")
+            blocked = self._block_bag_retry(code, detail)
             if blocked is not None:
-                self.deadline = now + POINT_S  # paced like a retry that went out, not once per tick
                 return blocked
             self.bag_tries += 1
             if mapped == "TIMEOUT":
@@ -1077,7 +1107,7 @@ class HmcFlow:
                                cmds=[{"action": "go_back", "params": {}}])
         if code in REMEASURE or code == "PICK_MISSED":
             if not self.remeasured:
-                blocked = self._block_without_link(detail or "find_bag")
+                blocked = self._block_bag_retry(code, detail)
                 if blocked is not None:
                     return blocked
                 self.remeasured = True
@@ -1123,12 +1153,7 @@ class HmcFlow:
         outs = []
         if "link" in status:
             if status.get("link"):
-                self.link_ok = True
-                self.link_lost_at = None
-                self.link_tries = 0
-                self.link_stuck = False
-                if self.reason and self.reason.get("code") == "BASE_LINK_DOWN":
-                    self.reason = None
+                self._mark_link_ready()
             elif self.link_lost_at is None:
                 self.link_ok = False
                 self.link_lost_at = now
@@ -1145,6 +1170,8 @@ class HmcFlow:
         end = status.get("end")
         if end and self.running:
             outs += self._pi_end(now, "", str(end))
+        if status.get("link"):
+            outs += self._retry_after_link_recovery(now)
         return outs
 
     def _tick(self, now):
