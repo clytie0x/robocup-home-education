@@ -10,6 +10,14 @@
 
 **Spec:** `base/docs/superpowers/specs/2026-11-20-joystick-drive-design.md`
 
+## Status reviewed on 2026-12-02
+
+Tasks 1–4 and the code and deploy portion of Task 5 were recorded in `d7205b1`.
+`2cb600d` added the per-cycle LiDAR check, drive logging and heartbeat refusal.
+The remaining dry test with the owner's controller, battery and wheel checks,
+drive and unplug trial, and recorded results still need supervised runs. Keep
+them under the 0.12 m/s cap in [params](../../../params.json).
+
 ## Global Constraints
 
 - Wheels open only under `tools/safe_run.py` (`wheels.under_safe_run()`); LiDAR and wheels only inside a console job (`console_gate`).

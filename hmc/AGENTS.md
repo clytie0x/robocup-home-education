@@ -6,7 +6,10 @@ Rules for coding agents (Claude Code, Codex and others) working in `hmc/`.
 
 - Python only, no Rust. All repo content is in English.
 - Keep the code readable for beginners. The team is still learning. Use small functions and plain names, and comment the why.
-- Simulation only. Do not write hardware, deploy, flash, SSH, serial, USB or GPIO code.
+- Keep `hmc` hardware-independent. It holds the Help Me Carry simulation and decision code used on the Pi.
+  `base/tools/deploy.sh` copies `src/hmc` to the Pi. The console runs `hmc.flow.HmcFlow` and
+  `base/pi/run_follow.py` uses its follower, queue, route, navigation and world modules.
+  Use the caller's interfaces. Do not add hardware I/O, deploy, flash, SSH, serial, USB or GPIO code.
 - Use the standard library only. matplotlib is the one optional extra, and it only draws the plot.
 - Keep the module interfaces ROS-free, so each module can later be wrapped as a ROS 2 Jazzy node on Ubuntu 24.04. Do not add ROS yet.
 - Install packages only into `hmc/.venv` with pip.
@@ -28,6 +31,7 @@ python -m hmc.run
 ```
 
 `pytest` must pass and `python -m hmc.run` must end in state `done`.
+After changing `src/hmc`, also run `python -m pytest -q` from `base/pi` with its CI dependencies.
 If you change the behaviour, update the acceptance-test table in the spec. Then regenerate the evidence folder for the current slice (`docs/evidence/help-me-carry-slice2/`) and its `SHA256SUMS`.
 
 ## Good to know

@@ -10,7 +10,13 @@
 
 **Spec:** `base/docs/superpowers/specs/2026-11-13-accurate-motion-design.md`
 
-## Status 2026-11-14 (checked against commits; the step boxes below were not ticked)
+## Status reviewed on 2026-12-02
+
+The table records the 2026-11-14 work with its commits. The confirmed flash was
+`0c020e4` on 2026-11-14. The 0.12 m/s cap in [params](../../../params.json) replaces
+the faster rungs proposed below. The IMU step is out of scope for the current
+hardware. The field runs, Pi timing or tape measurements still require their
+own evidence. See [field results](../../field-results.md).
 
 | Task | State | Evidence |
 |---|---|---|
@@ -85,9 +91,9 @@ not touch the files of M1 to Task 8.
 - Consumes: `scanmatch.match(before, after, p, guess) -> (dx, dy, dyaw, agree)`; `wheels.Wheels.read_odom() -> (x, y, yaw)`.
 - Produces: `MotionEstimator(p, match=scanmatch.match)`; `update(t, odom_pose, scan, command) -> MotionState`; `MotionState(t, pose, v, w, trusted: bool, agree: float)` where `pose` is the fused pose in the odometry frame and `v, w` the measured speeds over the last revolution.
 
-- [ ] **Step 1: Failing tests:** with a fake `match` that reports 0.012 m per revolution while odometry reports 0.010 m, the fused step follows the scan match (within 1 mm) and `trusted` is True; with `agree` 0.4 the step follows odometry and `trusted` is False; a scan-match step that disagrees with odometry by more than 0.05 m or 5 degrees is refused (odometry used, counted in `refused`); timestamps that go backward raise.
+- [x] **Step 1: Failing tests:** with a fake `match` that reports 0.012 m per revolution while odometry reports 0.010 m, the fused step follows the scan match (within 1 mm) and `trusted` is True; with `agree` 0.4 the step follows odometry and `trusted` is False; a scan-match step that disagrees with odometry by more than 0.05 m or 5 degrees is refused (odometry used, counted in `refused`); timestamps that go backward raise. (Implementation evidence: `base/pi/tests/test_motion.py`.)
 - [ ] **Step 2: Run** `PYTHONPATH="hmc/src;base/pi" python -m unittest base.pi.tests.test_motion` — FAIL.
-- [ ] **Step 3: Implement.** Odometry delta as the match guess; downsample each scan to at most 150 points before matching (time budget below).
+- [x] **Step 3: Implement.** Odometry delta as the match guess; downsample each scan to at most 150 points before matching (time budget below). (Implementation evidence: `744e5d8`, `ee21ca2`.)
 - [ ] **Step 4: Measure on the Pi:** match time per revolution pair, median and worst of 200 from tonight's saved scans. Must stay under 40 ms median, 80 ms worst; if not, lower the point count and say what was lost.
 - [ ] **Step 5:** Replay the three follow logs and the two lap logs of 2026-11-13 through the estimator; report the fused path against odometry (end-point difference) and the share of trusted revolutions. Commit.
 
@@ -98,7 +104,7 @@ not touch the files of M1 to Task 8.
 **Interfaces:**
 - Produces: `BaseEstimates(p)`; `observe(state: MotionState, command: (v, w), sent_at)`; read-only properties `speed_gain`, `turn_gain`, `drift_per_m`, `latency`, `decel`, `stop_delay`, each `(value, samples, trusted)`; `safe_braking()` returns the larger of the estimate and the `params.json` floor.
 
-- [ ] **Step 1: Failing tests:** a synthetic run where the base drives 0.8 times the command converges to `speed_gain` 0.80 within 0.03 after 30 s of samples; a stop event (command to 0, speed decays) gives `decel` and `stop_delay` within 10 % of the synthetic truth; a lag of 0.4 s between command and measured turn rate gives `latency` 0.40 within 0.1; `safe_braking()` never returns less than the floor; with fewer than the minimum samples every estimate reports `trusted` False and the `params.json` value.
+- [x] **Step 1: Failing tests:** a synthetic run where the base drives 0.8 times the command converges to `speed_gain` 0.80 within 0.03 after 30 s of samples; a stop event (command to 0, speed decays) gives `decel` and `stop_delay` within 10 % of the synthetic truth; a lag of 0.4 s between command and measured turn rate gives `latency` 0.40 within 0.1; `safe_braking()` never returns less than the floor; with fewer than the minimum samples every estimate reports `trusted` False and the `params.json` value. (Implementation evidence: `base/pi/tests/test_calib.py`.)
 - [ ] **Step 2: Run, FAIL. Step 3: Implement** (exponential averages with a sample count; latency by the lag of best correlation over a 10 s window; bounds: gains 0.5 to 1.5, latency 0 to 1.0 s, decel 0.02 to 1.0 m/s^2).
 - [ ] **Step 4:** Replay tonight's logs; report each estimate. Compare with the one-off measurements in the hardware assessment. Commit.
 
@@ -109,7 +115,7 @@ not touch the files of M1 to Task 8.
 **Interfaces:**
 - Produces: `VelocityLoop(p, estimates)`; `command(v_wanted, w_wanted, state) -> (v_send, w_send)`: feed-forward divides by the trusted gains, a PI term on the measured error, a turn bias for the estimated drift; clamps to `max_speed` and `max_turn_rate`; no integral wind-up while the base is at its cap (measured speed flat while the command rises).
 
-- [ ] **Step 1: Failing tests:** against a simulated base with gain 0.8 and a 0.12 m/s cap, a wanted 0.10 m/s settles within 5 % in 3 s; a wanted 0.20 m/s never sends above `max_speed` and the integral stays bounded; a drift of 2 cm per metre is turned out within 0.5 cm per metre; `v_wanted = 0` sends exactly 0 (the stop path is never delayed by the loop).
+- [x] **Step 1: Failing tests:** against a simulated base with gain 0.8 and a 0.12 m/s cap, a wanted 0.10 m/s settles within 5 % in 3 s; a wanted 0.20 m/s never sends above `max_speed` and the integral stays bounded; a drift of 2 cm per metre is turned out within 0.5 cm per metre; `v_wanted = 0` sends exactly 0 (the stop path is never delayed by the loop). (Implementation evidence: `base/pi/tests/test_velocity.py`.)
 - [ ] **Step 2: Run, FAIL. Step 3: Implement.** `run_follow.cycle` passes the brain's `(v, w)` through `VelocityLoop.command` after `must_stop`, so a stop still sends 0 at once.
 - [ ] **Step 4:** Fable review of `velocity.py` and the `run_follow.py` wiring. Then on the robot: `lap_check` (Task 8 tool) one lap with the loop; pass when the driven speed is within 10 % of the wanted speed in steady 1 s windows and straight segments drift under 0.5 cm per metre. Commit.
 
@@ -135,7 +141,7 @@ def test_no_corner_turn_inside_a_tight_gap():       # an L-shaped 0.65 m corrido
 ```
 
 - [ ] **Step 2: Run** `cd hmc && pytest tests/test_footprint_planning.py -v` — expected FAIL (0.65 m gap gives None today).
-- [ ] **Step 3: Implement.** Inflate by `INSCRIBED + SAFETY`; after A*, `path_clear` checks the outline at every 0.05 m along each segment facing the segment, and the outline swept from the incoming to the outgoing heading at each corner (5 degree steps) with `margin = SAFETY`; block the cells of a failing segment's middle and plan again, at most 5 rounds, then return None. `Navigator.step` passes `robot.heading` as `heading`. `free_ahead` keeps `ROBOT_RADIUS`.
+- [x] **Step 3: Implement.** Inflate by `INSCRIBED + SAFETY`; after A*, `path_clear` checks the outline at every 0.05 m along each segment facing the segment, and the outline swept from the incoming to the outgoing heading at each corner (5 degree steps) with `margin = SAFETY`; block the cells of a failing segment's middle and plan again, at most 5 rounds, then return None. `Navigator.step` passes `robot.heading` as `heading`. `free_ahead` keeps `ROBOT_RADIUS`. (Implementation evidence: `199ca53`, `hmc/src/hmc/navigation.py`.)
 - [ ] **Step 4: Run** the new tests, then the whole `pytest`, `python -m hmc.run`, the ladder (1115 on every map at 0.5 m/s). If a map loses points, report the map and the failing scenario before changing anything else.
 - [ ] **Step 5:** Set `robot_radius` to 0.26 in `base/params.json` (the real outline's circumscribed radius). Regenerate the evidence folder and `SHA256SUMS`. Commit.
 
@@ -162,7 +168,7 @@ def test_body_gap_of_a_point_at_the_cut_corner():
 and keep every existing `test_safety` assertion (straight-ahead clearance 0.30 m, NaN means stop, backward raises).
 
 - [ ] **Step 2: Run** `PYTHONPATH="hmc/src;base/pi" python -m unittest base.pi.tests.test_footprint base.pi.tests.test_safety` — FAIL.
-- [ ] **Step 3: Implement.** `must_stop`: NaN rule and backward rule first; then the forward clearance strip as today; then `not sweep_clear(points, v, w, run_on)` with `run_on = stop_delay + max(v / decel, abs(w) / turn_accel)`. Remove `SPIN_RADIUS`.
+- [x] **Step 3: Implement.** `must_stop`: NaN rule and backward rule first; then the forward clearance strip as today; then `not sweep_clear(points, v, w, run_on)` with `run_on = stop_delay + max(v / decel, abs(w) / turn_accel)`. Remove `SPIN_RADIUS`. (Implementation evidence: `199ca53`, `base/pi/safety.py`.)
 - [ ] **Step 4: Run** the full Pi suite. Expected OK.
 - [ ] **Step 5:** Fable review of `safety.py`, `footprint.py` (Global Constraints). Fix what it confirms. Commit.
 
@@ -222,7 +228,7 @@ On the robot `Body` sets `MAX_DECEL` and `STOP_DELAY` every cycle from `BaseEsti
 
 **Files:** Create `base/pi/tools/lap_check.py` (from the scratch `lap.py`, using `footprint.sweep_clear` for its escapes); Test `base/pi/tests/test_lap_check.py`.
 
-- [ ] **Step 1:** Tests for `lap_check.control` and `choose` on the four cases of the scratch dry check (wall ahead, corridor, open, wall 3 cm right).
+- [x] **Step 1:** Tests for `lap_check.control` and `choose` on the four cases of the scratch dry check (wall ahead, corridor, open, wall 3 cm right). (Implementation evidence: `5d3efc5`, `base/pi/tests/test_lap_check.py`.)
 - [ ] **Step 2:** `lap_check` one lap: report the narrowest gap passed and the closest body gap (now logged with `body_gap`, not the side strips).
 - [ ] **Step 3:** One follow run with the owner walking through the room's gaps. Pass: path found in at least 95 % of following cycles with the operator over 1 m away; locked at least 95 %; closest body gap at least 0.03 m; no hold longer than 2 s; no turning while standing inside the deadband; driven speed within 10 % of the command in steady 1 s windows (spec goal 2; if only new firmware can reach it, say so and move it to Task 10). Record in the hardware assessment. Commit.
 
@@ -239,7 +245,7 @@ is under 0.5 cm per metre in every run; record the numbers in the hardware asses
 
 - [ ] **Step 1 (owner):** open the base, photograph the controller board (both sides, the MCU marking, any SWD or BOOT0 header) and the motor labels; measure the motor supply at the driver at `F015` and `F037` with the wheels raised.
 - [ ] **Step 2:** From the photos, finish `base/docs/firmware-design.md` section 0; get the owner's approval of the design; buy an ST-Link if the board has SWD.
-- [ ] **Step 3:** Back up the old firmware (design section 1) before any write. Then the firmware work runs as its own plan.
+- [x] **Step 3:** Back up the old firmware (design section 1) before any write. Then the firmware work runs as its own plan. (Implementation evidence: `base/firmware/FLASHING.md`, preserved firmware archive.)
 - [ ] **Step 4 (owner):** choose and buy an IMU for the Pi's I2C; its driver and an EKF with the wheel odometry run as their own plan.
 
 ## Group C: where the robot is

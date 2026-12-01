@@ -11,7 +11,14 @@
 **Spec:** `base/docs/superpowers/specs/2026-11-13-return-trip-design.md`
 **Depends on:** `base/docs/superpowers/plans/2026-11-13-person-follow.md`, Tasks 0 to 12 finished. This plan uses `hmc.follower.Follower` and `Senses`, `base/pi/body.py`, `senses.py`, `shapes.py`, `safety.py`, `run_follow.py`, `replay.py` and the scan matcher from that plan's Task 2.
 
-## Status 2026-11-14 (checked against commits; the step boxes below were not ticked)
+## Status reviewed on 2026-12-02
+
+The table records the original implementations. The console now relays return
+and drop commands through the Pi executive (PR #29).
+[Field results](../../field-results.md) records two returns without a bag. It
+does not contain the on-floor trial set in Tasks 6–7, or a scored queue trial.
+The 0.15 m/s trial in Task 6 exceeds the measured 0.12 m/s cap in
+[params](../../../params.json) and is superseded by the supervised lab tests.
 
 | Task | State | Evidence |
 |---|---|---|
@@ -91,7 +98,7 @@ class QueueFollower:
 
   The constants `QUEUE_GAP`, `QUEUE_SPOT`, `CROWD_*`, `SAME_PERSON`, `CROWD_MATCH`, `LOST_TAIL_WAIT`, `LEAVE_QUEUE_NEAR_START` move with the code and keep their values.
 
-- [ ] **Step 1:** Failing tests in `hmc/tests/test_queue.py`:
+- [x] **Step 1:** Failing tests in `hmc/tests/test_queue.py`: (Implementation evidence: `01d35f3`.)
 
 ```python
 def test_people_standing_in_a_group_are_remembered_as_the_crowd(): ...
@@ -105,7 +112,7 @@ def test_keeps_going_three_seconds_after_losing_sight_of_the_tail(): ...
 def test_no_looks_means_no_queue(): ...                        # senses.looks empty: tail() is None
 ```
 
-- [ ] **Step 2:** Move the code out of `task.py`; `Task` fills `Senses.looks` from `perception.see_looks` and its JOIN_QUEUE state calls `QueueFollower.step`.
+- [x] **Step 2:** Move the code out of `task.py`; `Task` fills `Senses.looks` from `perception.see_looks` and its JOIN_QUEUE state calls `QueueFollower.step`. (Implementation evidence: `01d35f3`, `hmc/src/hmc/queue.py`.)
 - [ ] **Step 3:** `pytest -q` passes with nine more tests than the baseline. The six-map output is byte-identical to `out/return-before.txt` (this task is a refactor). Commit.
 
 ### Task 2: Breadcrumbs and the drive back, in the brain
@@ -137,7 +144,7 @@ class Returner:
 - `Follower.route: Route`, created with the body's position at construction; `Follower.step` calls `route.add(body.pos)` every step.
 - `hri.PASS_TEXT = "Please let me pass."`, `hri.RETURN_TEXT = "I will go back to the start now."`, `hri.ARRIVED_TEXT = "I am back at the start."`.
 
-- [ ] **Step 1:** Failing tests in `hmc/tests/test_route.py`:
+- [x] **Step 1:** Failing tests in `hmc/tests/test_route.py`: (Implementation evidence: `01d35f3`.)
 
 ```python
 def test_a_breadcrumb_every_half_metre():
@@ -158,7 +165,7 @@ def test_asks_to_pass_after_twenty_seconds_blocked_and_goes_on_when_free(): ...
 def test_goes_around_a_chair_put_on_the_route(): ...
 ```
 
-- [ ] **Step 2:** Implement `Route` and `Returner`. `Task._return` drives with `Returner` instead of `_drive_to(self.start, ...)`; the dropped-bag branch and the queue branch stay.
+- [x] **Step 2:** Implement `Route` and `Returner`. `Task._return` drives with `Returner` instead of `_drive_to(self.start, ...)`; the dropped-bag branch and the queue branch stay. (Implementation evidence: `01d35f3`, `hmc/src/hmc/route.py`.)
 - [ ] **Step 3:** `pytest -q`: every test passes, including `AT-38` (all maps, all bags, 1115, nothing touched) and the lost-operator and noise tests. If a map now fails, fix the brain. Rerun `python -m hmc.robustness` for `--odometry wheel` and `--odometry slam` and record the run counts next to the old ones (15 of 18 and 16 of 18) in `hmc/WORKLOG.md`.
 - [ ] **Step 4:** The behaviour changed, so follow `hmc/AGENTS.md`: update the notes and the acceptance table in the task spec, regenerate the evidence folder and `SHA256SUMS`. Commit.
 
@@ -174,7 +181,7 @@ def test_goes_around_a_chair_put_on_the_route(): ...
   - `.correct(pose, scan) -> tuple[Pose, dict]`: the corrected pose and a report `{"used": bool, "index": int | None, "share": float, "shift": float, "turn": float, "why": str}`.
   - Rules: nearest keyframe within 1.0 m and within 30° of its heading or its reverse; used only if `share >= 0.6`, shift `< 0.5`, turn `< 20°`; when `slide > 0.8` only the heading and the sideways part of the shift are applied (Review Focus 1).
 
-- [ ] **Step 1:** Failing tests on synthetic rooms:
+- [x] **Step 1:** Failing tests on synthetic rooms: (Implementation evidence: `a12dc95`, `base/pi/tests/test_scanmatch.py`.)
 
 ```python
 def test_recovers_a_known_shift_in_a_room_with_corners(self): ...      # 0.20 m and 5 deg, within 2 cm and 0.5 deg, share > 0.9
@@ -185,7 +192,7 @@ def test_a_far_keyframe_is_not_used(self): ...
 def test_a_large_correction_is_refused(self): ...
 ```
 
-- [ ] **Step 2:** Implement with numpy, pass.
+- [x] **Step 2:** Implement with numpy, pass. (Implementation evidence: `a12dc95`.)
 - [ ] **Step 3:** On the Pi, with the wheel port closed: the owner places the robot by hand on three marked spots in turn and a scan is stored at each. Then the owner puts it back on spot one, about 10 cm and 10° off. Report the correction against the tape. Commit.
 
 ### Task 4: Looks for every person
@@ -196,8 +203,8 @@ def test_a_large_correction_is_refused(self): ...
 **Interfaces:**
 - `RealSenses.read(...)` fills `Senses.looks` for every person in `Senses.people` whose LiDAR candidate was matched to a camera person this cycle (the same 8° bearing rule as for the operator). No answer or a stale answer: `looks` is empty.
 
-- [ ] **Step 1:** Failing tests: two people in view give two looks under the ids used in `people`; a person seen only by the LiDAR has no look; a stale answer gives no looks.
-- [ ] **Step 2:** Implement, pass. Commit.
+- [x] **Step 1:** Failing tests: two people in view give two looks under the ids used in `people`; a person seen only by the LiDAR has no look; a stale answer gives no looks. (Implementation evidence: `a12dc95`, `base/pi/tests/test_senses.py`.)
+- [x] **Step 2:** Implement, pass. Commit. (Implementation evidence: `a12dc95`, return-trip status table above.)
 
 ### Task 5: Phases in the control loop
 
@@ -212,7 +219,7 @@ def test_a_large_correction_is_refused(self): ...
 - `replay.py` adds: breadcrumbs dropped, keyframe matches used and skipped by reason, largest correction, time in the queue, seconds blocked.
 - `run_follow.py --return-after N` (test aid): switches to `RETURN` by itself after N seconds of following, so a return can be tested without someone at the keyboard.
 
-- [ ] **Step 1:** Failing tests with fake devices:
+- [x] **Step 1:** Failing tests with fake devices: (Implementation evidence: `066a15c`, `base/pi/tests/test_run_follow.py`.)
 
 ```python
 def test_enter_switches_to_return_and_says_so(self): ...

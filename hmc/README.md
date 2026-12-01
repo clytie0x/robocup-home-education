@@ -1,6 +1,6 @@
 # Help Me Carry
 
-A small Python simulation of the RoboCup@Home 2025.1 task **5.1 Help Me Carry**.
+The Python simulation and decision code for RoboCup@Home 2025.1 task **5.1 Help Me Carry**.
 
 The robot follows an operator to a car. It does not know where the car is.
 On the way it goes around a small object, a hard-to-see object, a crowd and retractable barriers.
@@ -8,7 +8,8 @@ The operator points at one of three bags. The robot picks that bag, joins the qu
 Everything happens in a 2D simulation with a 5:00 time limit, and the scoresheet is filled in as the robot works.
 
 It uses plain Python and the standard library. matplotlib is optional and only draws the plot.
-There is no ROS and no hardware yet. Each module has a small interface, so it can be wrapped later as a ROS 2 Jazzy node.
+The package is ROS-free. The Pi runs `hmc.flow.HmcFlow` and reuses the follower, queue and navigation
+modules. [The base](../base/README.md) supplies the hardware I/O. The simulation runs the separate `hmc.task.Task`.
 
 ## Run it on Windows (PowerShell)
 
