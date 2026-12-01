@@ -16,6 +16,7 @@ Needs a C compiler (CI has gcc; base/firmware's make test uses it too).
 """
 import ctypes
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -24,10 +25,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hypothesis import given, settings, strategies as st
-
 HERE = Path(__file__).resolve().parent
 FIRMWARE = HERE.parent.parent / "firmware"
+if not (FIRMWARE / "protocol.c").is_file() or not (FIRMWARE / "tools/bringup.py").is_file():
+    raise unittest.SkipTest("the firmware source and bringup tools are only in the repository")
+
+from hypothesis import given, settings, strategies as st  # noqa: E402
+
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent / "tools"))
 sys.path.insert(0, str(FIRMWARE / "tools"))
@@ -53,11 +57,15 @@ KINDS = ["DRIVE", "STOP", "ODOM", "POSE", "RESET", "MAX_SPEED", "ENCODERS", "BOO
          "VERSION", "DIAG", "PARAM_SET", "PARAM_GET", "PARAM_BAD"]
 
 
-def build_library():
-    out = Path(tempfile.mkdtemp(prefix="firmware-link-")) / "libprotocol.so"
+def build_library(out):
     subprocess.run([CC, "-std=c99", "-O2", "-shared", "-fPIC", "-o", str(out),
                     str(FIRMWARE / "protocol.c"), "-lm"], check=True)
     lib = ctypes.CDLL(str(out))
+    if os.name == "nt":
+        from _ctypes import FreeLibrary
+
+        # Windows locks a DLL while loaded. Module cleanups run in reverse registration order.
+        unittest.addModuleCleanup(FreeLibrary, lib._handle)
     f, i32, u32, buf = ctypes.c_float, ctypes.c_int32, ctypes.c_uint32, ctypes.c_char_p
     lib.format_odom.argtypes = [buf, f, f, f]
     lib.format_pose.argtypes = [buf, f, f, f, u32]
@@ -68,7 +76,25 @@ def build_library():
     return lib
 
 
-LIB = build_library() if CC else None
+LIB = None
+
+
+def setUpModule():
+    global LIB
+    if CC:
+        folder = tempfile.TemporaryDirectory(prefix="firmware-link-")
+        unittest.addModuleCleanup(folder.cleanup)
+        try:
+            LIB = build_library(Path(folder.name) / "libprotocol.so")
+        except BaseException:
+            unittest.doModuleCleanups()
+            raise
+
+
+def tearDownModule():
+    global LIB
+    LIB = None
+    unittest.doModuleCleanups()  # pytest calls this hook without running unittest's module cleanups
 
 # Any float32 the firmware could hold, the odd ones included.
 F32 = st.one_of(st.floats(width=32), st.sampled_from([math.nan, math.inf, -math.inf, 0.0, -0.0, 1e-45, 3.4e38]))
