@@ -996,10 +996,12 @@ class HmcFlow:
         if not isinstance(pose, dict) or pose.get("x") is None:
             return
         try:
-            self.pose = {"x": float(pose["x"]), "y": float(pose["y"]),
-                         "heading": float(pose.get("heading") or 0)}
-        except (TypeError, ValueError):
+            received = {"x": float(pose["x"]), "y": float(pose["y"]),
+                        "heading": float(pose.get("heading") or 0)}
+        except (KeyError, TypeError, ValueError, OverflowError):
             return
+        if all(math.isfinite(value) for value in received.values()):
+            self.pose = received
 
     def _wheels(self, now, text):
         low = (text or "").lower()
