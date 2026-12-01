@@ -1,4 +1,5 @@
 """tools/front_cam_bag_cal.py: bag corners on the floor -> the front camera (synthetic frames, no camera)."""
+import hashlib
 import math
 import os
 import sys
@@ -29,6 +30,7 @@ def test_cli_fits_disc_observations_with_the_measured_mount_and_lens(tmp_path):
                     "--write", str(output)]) == 0
     measured, fitted = fc.FrontCamera.load(prior), fc.FrontCamera.load(output)
     assert fitted.calibrated and fitted.info["rms_px"] < 2.5
+    assert fitted.info["initial_calibration_sha256"] == hashlib.sha256(prior.read_bytes()).hexdigest()
     assert (fitted.x, fitted.z, fitted.fx, fitted.dist) == (measured.x, measured.z, measured.fx, measured.dist)
 
 
