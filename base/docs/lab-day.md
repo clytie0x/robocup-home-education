@@ -42,11 +42,21 @@ front_host=192.168.31.137
 
 ## 2. Deploy the reviewed main commit
 
+Use the full commit hash recorded in the review for both commands.
+
 ```bash
 git switch main
 git pull --ff-only origin main
-base/tools/deploy.sh --dry-run --arm
-base/tools/deploy.sh --arm
+read -r -p "Reviewed full commit hash: " reviewed_commit
+deploy_ref=$(git rev-parse --verify --end-of-options "${reviewed_commit}^{commit}") &&
+  [ "$deploy_ref" = "$reviewed_commit" ] &&
+  base/tools/deploy.sh --dry-run --arm --ref "$deploy_ref"
+```
+
+After the dry run succeeds, deploy the same hash from the same shell.
+
+```bash
+base/tools/deploy.sh --arm --ref "$deploy_ref"
 ssh "$pi" 'cat ~/hmc-base/VERSION.json'
 ssh "$jetson" 'cat ~/hmc-follow/VERSION.json; cat ~/so100_ws/src/VERSION.json'
 ```

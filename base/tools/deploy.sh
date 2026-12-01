@@ -101,6 +101,9 @@ if [ $ROLLBACK = 1 ]; then
 fi
 
 COMMIT=$(git rev-parse --verify "$REF^{commit}")
+if [ $ARM = 1 ]; then
+  ARM_COMMIT=$(git rev-parse --verify "${ARM_REF:-$COMMIT}^{commit}")
+fi
 DESCRIBE=$(git describe --always --dirty=-uncommitted-elsewhere "$COMMIT" 2>/dev/null || echo "$COMMIT")
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 if [ "$REF" = HEAD ] && [ -n "$(git status --porcelain -- base hmc)" ]; then
@@ -151,6 +154,14 @@ echo "deploying $COMMIT ($DESCRIBE): $(echo "$PI_LIST" | wc -l) files to the Pi,
 if [ $DRY = 1 ]; then
   echo "Pi files git no longer has (left in place):"; echo "$PI_LIST" | stale "$PI" hmc-base | sed 's/^/  /'
   echo "Jetson files git no longer has (left in place):"; echo "$JET_LIST" | stale "$JETSON" hmc-follow | sed 's/^/  /'
+  if [ $VOICE = 1 ]; then
+    echo "Voice: copy $COMMIT to Jetson ~/ros2_ws/src/voice_assistant and build voice_assistant"
+  fi
+  if [ $ARM = 1 ]; then
+    echo "Arm: copy $ARM_COMMIT to Jetson and build the arm packages"
+    printf '  ~/so100_ws/src/%s\n' so100_driver so100_interfaces so100_moveit_config API.md README.md
+    printf '  ~/so100_ws/%s\n' bagpick.py bagvision.py gcam.py webcam_view.py
+  fi
   echo "dry run: nothing changed"; exit 0
 fi
 
@@ -180,7 +191,7 @@ ssh "$PI" 'bash -s' <<'REMOTE'
 set -euo pipefail
 cd ~/hmc-base
 [ -d .venv ] || python3 -m venv --system-site-packages .venv
-for pair in numpy:numpy cv2:opencv-python-headless serial:pyserial pytest:pytest; do  # pytest: run the suite on the robot
+for pair in numpy:numpy cv2:opencv-python-headless serial:pyserial pytest:pytest hypothesis:hypothesis; do
   .venv/bin/python -c "import ${pair%%:*}" 2>/dev/null || .venv/bin/pip install "${pair##*:}"
 done
 REMOTE
@@ -188,12 +199,10 @@ REMOTE
 if [ $VOICE = 1 ]; then  # the voice package, built where it always was (symlink install)
   echo "$(listing voice/voice_assistant "")" | backup "$JETSON" ros2_ws/src/voice_assistant
   send "$JETSON" ros2_ws/src/voice_assistant voice/voice_assistant .
+  ssh "$JETSON" 'set -o pipefail && source /opt/ros/jazzy/setup.bash && cd ~/ros2_ws && colcon build --symlink-install --packages-select voice_assistant 2>&1 | tail -3'
   echo "$VERSION" | ssh "$JETSON" "cat > ~/ros2_ws/src/voice_assistant/VERSION.json"
-  ssh "$JETSON" 'source /opt/ros/jazzy/setup.bash && cd ~/ros2_ws && colcon build --symlink-install --packages-select voice_assistant 2>&1 | tail -3'
 fi
 if [ $ARM = 1 ]; then  # the arm packages; calibration and the other top-level files stay as they are
-  ARM_REF=${ARM_REF:-$REF}  # the same commit as the Pi and the Jetson unless --arm-ref says otherwise
-  ARM_COMMIT=$(git rev-parse --verify "$ARM_REF^{commit}")
   ARM_LIST=$( { for d in so100_driver so100_interfaces so100_moveit_config; do git ls-tree -r --name-only "$ARM_COMMIT:arm/$d" | sed "s#^#$d/#"; done; echo API.md; echo README.md; } )
   echo "$ARM_LIST" | backup "$JETSON" so100_ws/src
   for d in so100_driver so100_interfaces so100_moveit_config; do
@@ -204,8 +213,10 @@ if [ $ARM = 1 ]; then  # the arm packages; calibration and the other top-level f
   printf '%s\n' bagpick.py bagvision.py gcam.py webcam_view.py | backup "$JETSON" so100_ws -bagpick
   for f in bagpick.py bagvision.py gcam.py; do git show "$ARM_COMMIT:arm/tools/bagpick/$f" | ssh "$JETSON" "cat > ~/so100_ws/$f"; done
   git show "$ARM_COMMIT:arm/webcam_view.py" | ssh "$JETSON" "cat > ~/so100_ws/webcam_view.py"
-  printf '{"commit": "%s", "describe": "%s", "branch": "%s", "deployed": "%s"}' "$ARM_COMMIT"     "$(git describe --always "$ARM_COMMIT")" "$ARM_REF" "$(date -Iseconds)" | ssh "$JETSON" "cat > ~/so100_ws/src/VERSION.json"
-  ssh "$JETSON" 'source /opt/ros/jazzy/setup.bash && cd ~/so100_ws && colcon build --symlink-install --packages-select so100_interfaces so100_driver so100_moveit_config 2>&1 | tail -4'
+  ssh "$JETSON" 'set -o pipefail && source /opt/ros/jazzy/setup.bash && cd ~/so100_ws && colcon build --symlink-install --packages-select so100_interfaces so100_driver so100_moveit_config 2>&1 | tail -4'
+  printf '{"commit": "%s", "describe": "%s", "branch": "%s", "deployed": "%s"}' \
+    "$ARM_COMMIT" "$(git describe --always "$ARM_COMMIT")" "${ARM_REF:-$REF}" "$(date -Iseconds)" \
+    | ssh "$JETSON" "cat > ~/so100_ws/src/VERSION.json"
 fi
 
 if [ $RESTART = 1 ]; then
