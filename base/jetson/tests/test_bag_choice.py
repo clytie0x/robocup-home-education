@@ -1,7 +1,9 @@
 """bag_choice.py: every bag in a front camera frame, its colour and side, and the one the operator names."""
+import json
 import os
 import sys
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -21,6 +23,28 @@ CAM = {"calibrated": True, "fx": 805.66, "cx": 319.5, "cy": 239.5, "x": 0.33, "y
        "yaw_deg": 0.0, "pitch_deg": 61.37, "roll_deg": 0.0, "mirror": False}
 FLOOR = (200, 190, 120)  # BGR, cyan-ish
 RED, BLUE, WHITE, VIOLET = (40, 30, 210), (200, 60, 30), (235, 235, 235), (170, 40, 90)
+
+
+def test_bag_choice_uses_the_arm_configured_engine(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "arm/so100_driver"))
+    from so100_driver import bag_vision as vision
+
+    default = tmp_path / "bag11n-seg-v3.engine"
+    candidate = tmp_path / "bag11n-seg-v5.engine"
+    for engine in (default, candidate):
+        engine.write_bytes(b"engine")
+    settings = tmp_path / "bag-model.json"
+    monkeypatch.setattr(vision, "BAG_MODEL_SETTINGS", settings, raising=False)
+    monkeypatch.setattr(vision, "DEFAULT_TUNED_ENGINE", str(default))
+    monkeypatch.setattr(vision, "_get_segmenter", lambda model, path: (model, path))
+    monkeypatch.delenv("SO100_BAG_TUNED_ENGINE", raising=False)
+
+    assert bcx._segmenters(vision)[0] == ("tuned", str(default))
+    settings.write_text('{"model": "coco"}', encoding="utf-8")
+    assert bcx._segmenters(vision) == [("coco", None)]
+    settings.write_text(json.dumps({"model": "tuned", "tuned_engine": str(candidate)}), encoding="utf-8")
+    assert bcx._segmenters(vision)[0] == ("tuned", str(candidate))
+    assert vision.bag_model_defaults() == ("tuned", str(candidate))
 
 
 def patch(colour, size=60):

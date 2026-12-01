@@ -62,6 +62,7 @@ from so100_interfaces.action import PickPlace as PickPlaceAction
 from so100_interfaces.msg import ArmState
 
 from .bag_camera import GAP_MID, HELD_CODES, CameraBag, cool_reason, pick_result, wait_until_cool
+from .bag_vision import bag_model_defaults
 from .calib import Calibration
 from .ik import ARM, GRASP_Y, TIP_Y, Box, GraspPlanner, Kinematics, PlanError, bag_shifts, deck_box
 from . import motion_profile, pick_log
@@ -137,8 +138,9 @@ class PickPlace(Node):
         # bag_tuned_engine and leaves the fallbacks off. A missing or empty file stays on coco.
         # 'tuned' since 2026-11-27: on this camera coco scored 0.00 to 0.06 on the blue and the pink bag (needs
         # 0.12) and bag11n-seg-v3 0.53 to 0.83. v2 was never on the Jetson, so 'tuned' had fallen back to coco.
-        self.declare_parameter("bag_model", "tuned")
-        self.declare_parameter("bag_tuned_engine", "~/hmc-follow/models/bag11n-seg-v3_480x640.engine")
+        bag_model, bag_tuned_engine = bag_model_defaults()
+        self.declare_parameter("bag_model", bag_model)
+        self.declare_parameter("bag_tuned_engine", bag_tuned_engine)
         self.declare_parameter("bag_cam_url", "http://localhost:8082/snap.jpg")    # front webcam (webcam_view.py)
         # Xtion MJPEG on the base Pi. BAG_XTION_URL overrides this. The LAN cable (10.0.0.1) answers in
         # about a millisecond; the Wi-Fi address times out for ~5 s, twice, on every pick when Wi-Fi is down.
