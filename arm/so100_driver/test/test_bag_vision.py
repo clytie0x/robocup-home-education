@@ -12,6 +12,18 @@ from so100_driver import bag_vision as bv  # noqa: E402
 from so100_driver.bag_camera import FrontCamera, locate  # noqa: E402
 
 
+def test_missing_tuned_environment_override_uses_v3(tmp_path, monkeypatch):
+    v3 = tmp_path / "bag11n-seg-v3_480x640.engine"
+    v3.write_bytes(b"engine")
+    monkeypatch.setattr(bv, "BAG_MODEL_SETTINGS", tmp_path / "bag-model.json")
+    monkeypatch.setattr(bv, "DEFAULT_TUNED_ENGINE", str(v3))
+    monkeypatch.setenv("SO100_BAG_TUNED_ENGINE", str(tmp_path / "missing.engine"))
+
+    model, path = bv.bag_model_defaults()
+    assert bv.resolve_bag_model(model, path) == ("tuned", str(v3), "")
+    assert bv.resolve_bag_model("tuned") == ("tuned", str(v3), "")
+
+
 def _make_scene(floor_bgr, bag_bgr=None, rect=(220, 140, 420, 400), h=480, w=640):
     im = np.full((h, w, 3), floor_bgr, np.uint8)
     if bag_bgr is not None:

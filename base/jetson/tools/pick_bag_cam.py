@@ -1,8 +1,8 @@
 """Pick the bag in front of the robot with no position typed in: the front camera finds it, the arm picks it.
 
   1. one frame from the fixed front camera (webcam_view.py /snap.jpg, port 8082)
-  2. the bag's centre from that frame with the ARM TEAM'S OWN code (so100_driver.bag_vision.find_bag / foot_y and
-     bag_camera.locate, with front_camera.json), so the goal sent is what their camera pick would see itself
+  2. the bag's centre from that frame with the arm's configured model and camera code (so100_driver.bag_vision
+     and bag_camera.locate, with front_camera.json), so the goal sent is what the arm's camera pick would see itself
      (their pick re-looks and lets the image win when the goal is within GOAL_TOL)
   3. that centre in the robot frame of bag_arm.py (origin under the LiDAR) -> POST /arm pick_bag on agent.py
 
@@ -12,7 +12,7 @@ wall's rim; from this steep camera it may be the back rim or the handles, puttin
   python3 tools/pick_bag_cam.py --dry-run          # where the bag is, nothing moves (writes an overlay picture)
   python3 tools/pick_bag_cam.py                    # find it and pick it
   python3 tools/pick_bag_cam.py --image f.jpg --dry-run   # a saved frame instead of the camera
-Refused (nothing moves): no red blob, a blob whose rim is not about 0.18 m wide, a centre outside 0.20-0.50 m ahead.
+Refused (nothing moves): no bag, a rim that is not about 0.18 m wide, or a centre outside 0.20-0.50 m ahead.
 Options: --top M (handle top above the floor; left out = the arm's own rim height), --home (arm to ready first,
 then the frame), --agent URL, --snap URL, --camera FILE, --pan X Y, --cam-pan X Y, --half-depth M, --rim-h M.
 """
@@ -57,6 +57,17 @@ def arm_modules(src=ARM_SRC):
     return bag_vision, bag_camera
 
 
+def bag_model_defaults(bv):
+    """Read the arm's model settings, with v3 available to older arm deployments."""
+    defaults = getattr(bv, "bag_model_defaults", None)
+    if defaults is not None:
+        return defaults()
+    path = os.environ.get("SO100_BAG_TUNED_ENGINE") or getattr(bv, "DEFAULT_TUNED_ENGINE", None)
+    if not path or not os.path.isfile(os.path.expanduser(path)):
+        path = os.path.join(HERE, "models", "bag11n-seg-v3_480x640.engine")
+    return "tuned", path
+
+
 def robot_xy(centre, pan=ARM_PAN):
     """locate()'s centre (forward, left from the arm's pan axis) -> bag_arm.py's robot frame (origin under the LiDAR)."""
     return float(centre[0] + pan[0]), float(centre[1] + pan[1])
@@ -65,9 +76,10 @@ def robot_xy(centre, pan=ARM_PAN):
 def find(image, cam, bv, bc, pan=ARM_PAN, half_depth=HALF_DEPTH, rim_h=RIM_H, cam_pan=CAM_PAN,
          width=BAG_WIDTH, width_tol=WIDTH_TOL, reach=REACH_X):
     """One BGR frame -> dict(ok, x, y, from, width, blob) or dict(ok False, why). Refused: no blob, a blob whose
-    rim is not about `width` wide (something else red, or a fallen bag), a centre outside `reach`."""
+    rim is not about `width` wide, a centre outside `reach`."""
     out = {}
-    b = bv.find_bag(image)
+    model, path = bag_model_defaults(bv)
+    b = bv.find_bag(image, model=model, tuned_engine=path)
     if b is None:
         return dict(out, ok=False, why="no bag in the picture")
     out["blob"] = {k: float(b[k]) for k in ("x0", "x1", "y0", "y1")}
@@ -79,7 +91,7 @@ def find(image, cam, bv, bc, pan=ARM_PAN, half_depth=HALF_DEPTH, rim_h=RIM_H, ca
     out.update(x=round(x, 3), y=round(y, 3), width=where.get("width"), foot_row=foot, **{"from": where["from"]})
     w = out["width"]
     if w is None or abs(w - width) > width_tol:
-        return dict(out, ok=False, why="the red blob is %s m wide, not a %.2f m bag" %
+        return dict(out, ok=False, why="the detected bag is %s m wide, not a %.2f m bag" %
                     ("?" if w is None else "%.2f" % w, width))
     if not reach[0] <= x <= reach[1]:
         return dict(out, ok=False, why="the bag centre x %.2f m is outside %.2f to %.2f m" % (x, *reach))

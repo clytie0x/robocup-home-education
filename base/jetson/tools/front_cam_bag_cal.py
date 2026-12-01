@@ -18,6 +18,7 @@ centre line. The robot frame of front_camera.py starts at the turning centre: x 
         Both image mirrors are tried. Nothing is written while a parameter is not determined to front_camera.NEED.
 """
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -415,13 +416,20 @@ def main(argv=None):
     s = load_session(a.session)
     frames = frames_of(s, a.f_from_lidar, a.lidar_x)
     if a.initial:
-        guess = fc.FrontCamera.load(a.initial)
+        try:
+            with open(a.initial, "rb") as handle:
+                initial = handle.read()
+            guess = fc.FrontCamera.from_dict(json.loads(initial))
+        except (OSError, ValueError, TypeError, KeyError):
+            ap.error("--initial must point to a valid, calibrated camera JSON file")
         if not guess.calibrated:
             ap.error("--initial must point to a valid, calibrated camera JSON file")
     else:
         guess = camera_start(s, a.f_from_lidar + a.lidar_x)
     out = fit_both_mirrors(frames, guess, tuple(a.free.split(",")))
     cam = out["camera"]
+    if a.initial:
+        cam.info["initial_calibration_sha256"] = hashlib.sha256(initial).hexdigest()
     print("rms %.2f px (mirror rms %s), frames %d" % (out["rms_px"], out["mirror_rms"], len(frames)))
     for k in out["std"]:
         val = getattr(cam, k)

@@ -79,6 +79,68 @@ def test_bag_pose_integer_larger_than_a_float_is_refused(tmp_path):
     assert flow.snapshot()["reason"]["code"] == "NO_BAG"
 
 
+@pytest.mark.parametrize("bad_pose", [
+    {"x": 10 ** 400, "y": 1},
+    {"x": float("nan"), "y": 1},
+    {"x": 3, "y": float("inf")},
+    {"x": 3, "y": 1, "heading": "-inf"},
+    {"x": 3},
+], ids=["oversize", "nan", "infinite-y", "infinite-heading", "missing-y"])
+def test_invalid_robot_pose_does_not_replace_the_last_finite_pose(tmp_path, bad_pose):
+    flow = begin(tmp_path)
+    follow(flow)
+    expected = {"x": 4.0, "y": 1.5, "heading": 0.4}
+    flow.on_event({"name": "pose", **expected}, 2.0)
+    flow.on_event({"name": "pose", **bad_pose}, 2.2)
+    flow.on_heard("this is the car", 2.3)
+    flow.on_heard("yes", 2.4)
+    assert flow.car_pose == expected
+
+
+@pytest.mark.parametrize(("event", "picking"), [
+    ("bag_failed|NO_BAG|", False),
+    ("bag_failed|NOT_POINTED|", False),
+    ("bag_failed|NO_LINK|", False),
+    ("grab_failed|MISSED|", True),
+])
+@pytest.mark.parametrize("via_status", [False, True])
+def test_bag_retry_waits_for_the_link_and_runs_once_on_recovery(tmp_path, event, picking, via_status):
+    flow = begin(tmp_path)
+    follow(flow)
+    to_car(flow)
+    to_point(flow)
+    if picking:
+        to_pick(flow)
+    flow.on_event("base_link_lost", 5.5)
+    assert "find_bag" not in actions(flow.on_event(event, 6.0))
+
+    def restore(now):
+        return flow.on_status({"link": True}, now) if via_status else flow.on_event("base_link_ok", now)
+
+    restored = restore(6.5)
+    assert actions(restored) == ["find_bag"]
+    assert flow.state == "POINTING"
+    assert not actions(restore(7.0))
+
+
+@pytest.mark.parametrize("cancel", ["stop", "fault", "timeout"])
+def test_a_recovered_link_does_not_replay_a_cancelled_bag_retry(tmp_path, cancel):
+    flow = begin(tmp_path)
+    follow(flow)
+    to_car(flow)
+    to_point(flow)
+    flow.on_event("base_link_lost", 5.5)
+    assert "find_bag" not in actions(flow.on_event("bag_failed|NO_BAG|", 6.0))
+    if cancel == "stop":
+        flow.stop(6.1)
+        outputs = flow.on_event("base_link_ok", 6.5)
+    elif cancel == "fault":
+        outputs = flow.on_status({"link": True, "end": "odom stale"}, 6.5)
+    else:
+        outputs = flow.on_event("base_link_ok", LIMIT_S)
+    assert "find_bag" not in actions(outputs)
+
+
 def test_classify_task_words():
     assert classify("follow me")[0] == "follow"
     assert classify("this is the car")[0] == "arrive"

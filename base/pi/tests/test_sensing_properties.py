@@ -13,7 +13,12 @@ import math
 import unittest
 from pathlib import Path
 
-from hypothesis import given, settings, strategies as st
+try:
+    from hypothesis import given, settings, strategies as st
+except ModuleNotFoundError as exc:
+    if exc.name != "hypothesis":
+        raise
+    raise unittest.SkipTest("Hypothesis is needed for the sensing property tests") from None
 
 import lidar
 import params

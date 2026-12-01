@@ -1,9 +1,12 @@
 """tools/pick_bag_cam.py: front camera frame -> bag centre in bag_arm.py's robot frame (synthetic frames, no arm)."""
+import json
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 import numpy as np
+import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -26,10 +29,49 @@ def frame(x0=240, x1=420, y0=340, y1=470):
     return img
 
 
+@pytest.mark.skipif(BV is None or not hasattr(BV, "bag_model_defaults"), reason="needs shared arm model settings")
+@pytest.mark.parametrize("legacy", (False, True), ids=("configured", "legacy_v3"))
+def test_the_tool_detects_a_bag_with_the_same_tuned_model_as_the_arm(tmp_path, monkeypatch, legacy):
+    models = tmp_path / "models"
+    models.mkdir()
+    engine = models / ("bag11n-seg-v3_480x640.engine" if legacy else "configured.engine")
+    engine.write_bytes(b"engine")
+    monkeypatch.setattr(pbc, "HERE", str(tmp_path))
+    monkeypatch.setattr(BV, "DEFAULT_TUNED_ENGINE", str(models / "missing.engine"))
+    monkeypatch.setenv("SO100_BAG_TUNED_ENGINE", str(models / "stale-override.engine"))
+    settings = tmp_path / "bag-model.json"
+    if legacy:
+        monkeypatch.delattr(BV, "bag_model_defaults")
+    else:
+        settings.write_text(json.dumps({"model": "tuned", "tuned_engine": str(engine)}), encoding="utf-8")
+        monkeypatch.setattr(BV, "BAG_MODEL_SETTINGS", settings)
+
+    class Segmenter:
+        def segment(self, image):
+            mask = np.zeros(image.shape[:2], np.uint8)
+            mask[340:470, 240:420] = 1
+            return [(0.9, 0, (240, 340, 420, 470), mask)]
+
+    monkeypatch.setattr(BV, "_get_segmenter", lambda model, path:
+                        Segmenter() if (model, path) == ("tuned", str(engine)) else None)
+    image = np.full((480, 640, 3), (200, 190, 120), np.uint8)
+    camera = BC.FrontCamera(CAM)
+    result = pbc.find(image, camera, BV, BC)
+    assert result["ok"], result
+    if not legacy:
+        settings.write_text('{"model": "coco"}', encoding="utf-8")
+        assert not pbc.find(image, camera, BV, BC)["ok"]
+
+
 @unittest.skipIf(BV is None, "no arm team source tree")
 class PickBagCamTest(unittest.TestCase):
     def setUp(self):
         self.cam = BC.FrontCamera(CAM)
+        defaults = patch.object(BV, "bag_model_defaults", return_value=("coco", None), create=True)
+        segmenter = patch.object(BV, "_get_segmenter", return_value=None)
+        for patcher in (defaults, segmenter):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_robot_frame_is_the_pan_axis_plus_the_mount(self):
         self.assertEqual(pbc.robot_xy((0.30, -0.02)), (0.30 + 0.012, -0.02 + 0.0145))

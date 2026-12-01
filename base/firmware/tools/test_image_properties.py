@@ -13,6 +13,7 @@ with a bad stack pointer or reset vector, with any byte changed), and whatever t
 - any single changed byte of a sealed image is refused.
 """
 import ctypes
+import os
 import shutil
 import struct
 import subprocess
@@ -28,16 +29,38 @@ FIRMWARE = Path(__file__).resolve().parent.parent
 CC = shutil.which("gcc") or shutil.which("cc")
 
 
-def build_boot():
-    out = Path(tempfile.mkdtemp(prefix="boot-")) / "libboot.so"
+def build_boot(out):
     subprocess.run([CC, "-std=c99", "-O2", "-shared", "-fPIC", "-o", str(out), str(FIRMWARE / "boot.c")], check=True)
     lib = ctypes.CDLL(str(out))
+    if os.name == "nt":
+        from _ctypes import FreeLibrary
+
+        # Windows locks a DLL while loaded. Module cleanups run in reverse registration order.
+        unittest.addModuleCleanup(FreeLibrary, lib._handle)
     lib.boot_app_valid.argtypes = [ctypes.c_char_p, ctypes.c_uint32, ctypes.c_uint32]
     lib.boot_app_valid.restype = ctypes.c_int
     return lib
 
 
-BOOT = build_boot() if CC else None
+BOOT = None
+
+
+def setUpModule():
+    global BOOT
+    if CC:
+        folder = tempfile.TemporaryDirectory(prefix="boot-")
+        unittest.addModuleCleanup(folder.cleanup)
+        try:
+            BOOT = build_boot(Path(folder.name) / "libboot.so")
+        except BaseException:
+            unittest.doModuleCleanups()
+            raise
+
+
+def tearDownModule():
+    global BOOT
+    BOOT = None
+    unittest.doModuleCleanups()  # pytest calls this hook without running unittest's module cleanups
 
 
 def stage1_starts(img, after=b""):

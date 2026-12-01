@@ -27,7 +27,7 @@ ROS 2 package `voice_assistant` (ament_python), nodes:
 - dialog_node (NOT launched, wake-word version): wake word ("hey robot") -> greeting + capabilities, awake window (15 s), farewell -> sleep;
   wake_chime/sleep_chime (sounds/*.wav via /tts/play), intro_once; 'stop' always passes; forwards sentences to /speech/text; publishes /dialog/state. Logic in DialogLogic (no ROS, unit-testable)
 - llm_node: /speech/text -> llama /v1/chat/completions with json_schema
-  {"reply","action","params"} -> /tts/say, /robot/command (JSON String), /llm/response
+  {"reply","action","params"} -> /robot/intent and /llm/response (JSON String)
 - rule_node: no-LLM alternative to llm_node (keyword/regex RuleParser, same topics, ~ms). Launch arg brain:=llm|rules
 - barge-in: stt_node BargeInDetector (echo p90 x barge_ratio) while muted -> whisper -> stop/halt/freeze -> /tts/interrupt + 'stop'
 - arm_action_bridge (launch arm:=actions): /robot/command carry_bag/drop_bag -> SO-100 /arm/pick,/arm/place actions
@@ -37,7 +37,9 @@ ROS 2 package `voice_assistant` (ament_python), nodes:
 - command_bridge_node: /robot/command -> timed /cmd_vel Twist (move/turn/stop, speed-clamped);
   carry_bag / drop_bag -> stop + std_msgs/Empty on /robot/carry_bag, /robot/drop_bag (gripper node);
   llm_node has a keyword fast path for stop / drop_bag / carry_bag; stt_node sends a whisper vocabulary prompt;
-  go_to / follow_me / look_at are TODO (Nav2 etc.); publishes /robot/state
+  In the listening state, flow_node responds to go_to and look_at with the limitation and issues no command.
+  direct bridge commands cancel timed motion and report the limitation on /robot/state.
+  follow_me is handled by the person follower through base/jetson/base_bridge.py.
 
 Config: voice_assistant/config/params.yaml (+ machine-specific overrides in ~/.robot_voice_local.yaml, loaded last).
 beatbox action: rule/llm node -> /tts/say + /tts/play (path, beatbox_file = ~/robot_voice/sounds/cat_beatbox.wav); tts_node plays it with the mic muted. Launch: voice_assistant.launch.py

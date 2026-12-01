@@ -60,7 +60,8 @@ The rules proved for every step:
 
 - **Canary.** A proof that assumes something impossible passes for nothing. Each harness ends in
   `REACHED_THE_END()`. Built with `-DCANARY`, that line is a check that must *fail*. Failing shows the
-  end of the proof is reachable. `run.py` reports a proof whose canary passes as `VACUOUS`.
+  end of the proof is reachable. `make proofs` runs `proofs/run.py`, which reports `VACUOUS` when
+  it cannot observe the expected canary failure after a successful proof.
 - **Mutants.** [mutants.py](mutants.py) puts 15 bugs, one at a time, into a copy of the firmware,
   and the proof named next to each must then fail. Examples: a drive obeyed during a fault, a silent
   Pi that keeps the base driving, Kvmax's bound raised to 0.5, the parser writing one byte past its
@@ -104,9 +105,11 @@ The rules proved for every step:
 - **Signed overflow on the encoder count** (`app.c` `read_counts`, and `board.c` `extend`). After
   2^31 counts (26 km one way), `-1 * count` and `total += change` are undefined behaviour in C. Every
   user of the count already subtracts in `uint32_t`, expecting the wrap. Both lines now wrap in
-  `uint32_t` too. The STM32 image built from the fixed sources is **byte-for-byte the same** as
-  before (same SHA-256), so nothing changes on the robot. The fix only removes the undefined
-  behaviour from the source.
+  `uint32_t` too. The raw STM32 images at `6e4f675` and `4ba5d46` were **byte-for-byte identical**
+  when built with Arm GNU Toolchain 14.2.Rel1 on Windows using
+  `make SHELL=sh BUILD_ID=review build/app.raw build/stage1.raw`. Both builds gave SHA-256 hashes
+  `F3B548F7C7EEB57891A3A9B476271DFC9FF7D53D666C992D703CF8FEC71CCD7B` for `app.raw` and
+  `160CAFD59DEFE048C82751DE923A35AFA4667BCD7F9FE48440EEF0C0D7586F2D` for `stage1.raw`.
 - **Rounding at the speed cap.** `body_to_wheels` scales both wheels by `max_wheel / biggest`. In
   floats that can land one rounding step above `max_wheel`: 12 % of all drive messages at a
   0.12 m/s cap, by at most 1.5e-8 m/s. That is harmless on the robot, but it means "never above the

@@ -61,6 +61,28 @@ class MissionTest(unittest.TestCase):
         self.assertEqual(code, 200)
         return json.loads(raw)["mission"]
 
+    def test_invalid_reached_bag_reports_failure_once(self):
+        for bad in ({"x": None}, {"y": None}, {"x": float("nan")}, {"y": 10 ** 400}):
+            with self.subTest(bad=bad):
+                self.console._bag_asked = (1,)
+                self.console._bag_said = None
+                status = {"id": 2, "chosen": {"side": "left", "say": "I see the left bag."},
+                          "result": {"ok": True, "x": 0.31, "y": 0.02, **bad}}
+                self.assertEqual(self.console._bag_events(status),
+                                 ["bag_chosen|LEFT|I see the left bag.", "bag_failed|NO_BAG|invalid bag pose"])
+                self.assertEqual(self.console._bag_events(status), [])
+
+    def test_valid_bag_pose_omits_malformed_optional_values(self):
+        for extras, expected in (
+            ({"top": "unknown", "yaw": 0.1}, "bag_reached|OK|0.310,0.020,yaw=0.100"),
+            ({"top": 0.2, "yaw": 10 ** 400}, "bag_reached|OK|0.310,0.020,top=0.200"),
+        ):
+            with self.subTest(extras=extras):
+                self.console._bag_asked = (1,)
+                status = {"id": 2, "result": {"ok": True, "x": 0.31, "y": 0.02, **extras}}
+                self.assertEqual(self.console._bag_events(status), [expected])
+                self.assertEqual(self.console._bag_events(status), [])
+
     def test_start_resets_the_executive_and_state_shows_the_step(self):
         idle = self.mission()
         self.assertEqual(idle["state"], "IDLE")

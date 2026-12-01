@@ -1,8 +1,8 @@
 """Every bag in one front camera frame, with its colour, its side and where it stands: so the operator can say
 which one ("the blue one", "the one on the left") when the bag and the operator are both close to the robot.
 
-  list_bags(image, cam, bv, bc)  every bag their bag-trained YOLO11-seg (models/bag*-seg*.engine) and the COCO one
-                                 (their bag_vision segmenters, as find_bag uses them) see, each with
+  list_bags(image, cam, bv, bc)  every bag the arm's configured tuned YOLO11-seg and the COCO model see (only the
+                                 COCO model in coco mode), each with
                                  {"colour", "x", "y", "width", "ok", "why", "box", "side"}; x, y in bag_arm.py's
                                  robot frame (origin under the LiDAR), from their locate() as tools/pick_bag_cam.py
                                  does it. ok: about a bag's width and inside the arm's reach. side: "left", "middle"
@@ -77,14 +77,7 @@ def _iou(a, b):
 
 
 def _segmenters(bv):
-    defaults = getattr(bv, "bag_model_defaults", None)  # allow a Jetson deployed before the arm
-    if defaults:
-        model, path = defaults()
-    else:
-        model = "tuned"
-        path = os.environ.get("SO100_BAG_TUNED_ENGINE") or getattr(bv, "DEFAULT_TUNED_ENGINE", None)
-        if not path or not os.path.isfile(os.path.expanduser(path)):
-            path = os.path.join(HERE, "models", "bag11n-seg-v3_480x640.engine")
+    model, path = pbc.bag_model_defaults(bv)
     model, path, _reason = bv.resolve_bag_model(model, path)
     out = []
     if model == "tuned":

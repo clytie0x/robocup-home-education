@@ -168,7 +168,9 @@ LLM ถูกบังคับด้วย JSON schema ผ่าน grammar ข
 
 ## ต่อเข้ากับหุ่นยนต์ของคุณ
 `command_bridge_node.py` เป็นตัวอย่างที่แปลงคำสั่ง move/turn/stop เป็น `/cmd_vel` แบบตั้งเวลา (open-loop) โดยจำกัดความเร็วและระยะไว้แล้ว
-ส่วน `go_to`, `follow_me` และ `look_at` เว้นเป็น TODO ไว้ให้ต่อกับ Nav2 (`NavigateToPose`) หรือโหนดอื่นของคุณ
+เมื่ออยู่ในสถานะพร้อมรับคำสั่ง `flow_node` จะตอบว่า `go_to` และ `look_at` ยังใช้งานไม่ได้โดยไม่ส่งคำสั่งเคลื่อนที่
+ถ้าส่งสองคำสั่งนี้เข้า `command_bridge_node` โดยตรง ระบบจะยกเลิกการเคลื่อนที่แบบตั้งเวลาที่กำลังทำอยู่และแจ้งเหตุผลบน `/robot/state`
+คำสั่ง `follow_me` ใช้ระบบติดตามคนผ่าน `base/jetson/base_bridge.py`
 ถ้าเพิ่ม action ใหม่ ให้เพิ่มทั้งใน `allowed_actions` และใน `_dispatch()`
 
 ## เวลาตอบสนองโดยประมาณบน Orin Nano 8GB

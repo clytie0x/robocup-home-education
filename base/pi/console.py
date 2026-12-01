@@ -1257,6 +1257,11 @@ def read_db(path):
                            check_same_thread=False)
 
 
+def _arm_number(value):
+    """An arm coordinate in metres or a yaw in radians."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and -10.0 < value < 10.0
+
+
 def _number_arg(query, name, default):
     """query[name] as a float (default when absent); ValueError for text or a non-finite number."""
     text = (query.get(name) or [""])[0].strip()
@@ -1818,7 +1823,7 @@ class Console:
             value = body.get(key)
             if value is None and key in ("top", "yaw"):
                 continue
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not -10.0 < value < 10.0:  # NaN too
+            if not _arm_number(value):
                 return 400, {"error": "%s takes x and y in metres (robot frame)%s" % (
                     cmd, ", top (m) and yaw (rad) when known" if cmd == "pick_bag" else "")}
             out[key] = float(value)
@@ -2137,12 +2142,17 @@ class Console:
             self._bag_said = bag.get("id")
             out.append("bag_chosen|%s|%s" % (str(chosen.get("side") or "none").upper(), chosen.get("say", "")))
         if isinstance(result, dict):
-            self._bag_asked = None
             if result.get("ok"):
-                extra = "".join(",%s=%.3f" % (k, result[k]) for k in ("top", "yaw") if result.get(k) is not None)
-                out.append("bag_reached|%s|%.3f,%.3f%s" % (result.get("code", "OK"), result["x"], result["y"], extra))
+                x, y = result.get("x"), result.get("y")
+                if _arm_number(x) and _arm_number(y):
+                    extra = "".join(",%s=%.3f" % (key, result[key]) for key in ("top", "yaw")
+                                    if _arm_number(result.get(key)))
+                    out.append("bag_reached|%s|%.3f,%.3f%s" % (result.get("code", "OK"), x, y, extra))
+                else:
+                    out.append("bag_failed|NO_BAG|invalid bag pose")
             else:
                 out.append("bag_failed|%s|%s" % (result.get("code", "FAILED"), result.get("message", "")))
+            self._bag_asked = None
         return out
 
     def post(self, path, body, session=None, client=None, program=None):
