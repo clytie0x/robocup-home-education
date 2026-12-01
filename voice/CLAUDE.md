@@ -37,7 +37,7 @@ ROS 2 package `voice_assistant` (ament_python), nodes:
 - command_bridge_node: /robot/command -> timed /cmd_vel Twist (move/turn/stop, speed-clamped);
   carry_bag / drop_bag -> stop + std_msgs/Empty on /robot/carry_bag, /robot/drop_bag (gripper node);
   llm_node has a keyword fast path for stop / drop_bag / carry_bag; stt_node sends a whisper vocabulary prompt;
-  go_to / look_at: in the listening state, flow_node speaks the limitation without issuing a command;
+  In the listening state, flow_node responds to go_to and look_at with the limitation and issues no command.
   direct bridge commands cancel timed motion and report the limitation on /robot/state.
   follow_me is handled by the person follower through base/jetson/base_bridge.py.
 
