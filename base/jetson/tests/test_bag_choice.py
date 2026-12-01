@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -27,7 +28,9 @@ RED, BLUE, WHITE, VIOLET = (40, 30, 210), (200, 60, 30), (235, 235, 235), (170, 
 
 def test_bag_choice_uses_the_arm_configured_engine(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "arm/so100_driver"))
-    from so100_driver import bag_vision as vision
+    vision = pytest.importorskip("so100_driver.bag_vision")
+    if not hasattr(vision, "bag_model_defaults"):
+        pytest.skip("needs the shared model settings from the arm tree")
 
     default = tmp_path / "bag11n-seg-v3.engine"
     candidate = tmp_path / "bag11n-seg-v5.engine"
@@ -45,6 +48,24 @@ def test_bag_choice_uses_the_arm_configured_engine(tmp_path, monkeypatch):
     settings.write_text(json.dumps({"model": "tuned", "tuned_engine": str(candidate)}), encoding="utf-8")
     assert bcx._segmenters(vision)[0] == ("tuned", str(candidate))
     assert vision.bag_model_defaults() == ("tuned", str(candidate))
+
+
+def test_bag_choice_with_old_arm_code_uses_v3_and_ignores_other_engines(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "arm/so100_driver"))
+    vision = pytest.importorskip("so100_driver.bag_vision")
+    if not hasattr(vision, "bag_model_defaults"):
+        pytest.skip("needs the shared model settings from the arm tree")
+    monkeypatch.delattr(vision, "bag_model_defaults")
+    models = tmp_path / "models"
+    models.mkdir()
+    v3 = models / "bag11n-seg-v3_480x640.engine"
+    v3.write_bytes(b"installed engine")
+    (models / "bag11n-seg-v5_480x640.engine").write_bytes(b"candidate")
+    monkeypatch.setattr(bcx, "HERE", str(tmp_path))
+    monkeypatch.setattr(vision, "DEFAULT_TUNED_ENGINE", str(models / "bag11s-seg-v2.engine"))
+    monkeypatch.setattr(vision, "_get_segmenter", lambda model, path: (model, path))
+    monkeypatch.delenv("SO100_BAG_TUNED_ENGINE", raising=False)
+    assert bcx._segmenters(vision)[0] == ("tuned", str(v3))
 
 
 def patch(colour, size=60):

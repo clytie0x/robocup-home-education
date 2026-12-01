@@ -78,7 +78,13 @@ def _iou(a, b):
 
 def _segmenters(bv):
     defaults = getattr(bv, "bag_model_defaults", None)  # allow a Jetson deployed before the arm
-    model, path = defaults() if defaults else ("tuned", None)
+    if defaults:
+        model, path = defaults()
+    else:
+        model = "tuned"
+        path = os.environ.get("SO100_BAG_TUNED_ENGINE") or getattr(bv, "DEFAULT_TUNED_ENGINE", None)
+        if not path or not os.path.isfile(os.path.expanduser(path)):
+            path = os.path.join(HERE, "models", "bag11n-seg-v3_480x640.engine")
     model, path, _reason = bv.resolve_bag_model(model, path)
     out = []
     if model == "tuned":
