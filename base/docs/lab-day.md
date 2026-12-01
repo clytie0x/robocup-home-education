@@ -13,6 +13,7 @@ From Git Bash on the laptop, in the repository root:
 tailscale status
 pi=xohm@raspberrypi4
 jetson=robotpsu@jetson-orin
+front_host=100.108.202.48
 ssh "$pi" 'cat ~/hmc-base/VERSION.json; who -u'
 ssh "$jetson" 'cat ~/hmc-follow/VERSION.json; who -u'
 ssh "$pi" 'curl -fsS http://127.0.0.1:8081/api/state'
@@ -30,6 +31,14 @@ sudo systemctl restart tailscaled
 Check `tailscale status` again from the laptop. Record both version files
 before copying anything. Wait until both machines are free, the console has
 no active job, and the arm is in its rest pose.
+
+On the lab LAN, set the addresses used by the remaining commands as follows.
+
+```bash
+pi=xohm@192.168.31.21
+jetson=robotpsu@192.168.31.137
+front_host=192.168.31.137
+```
 
 ## 2. Deploy the reviewed main commit
 
@@ -61,7 +70,17 @@ the deploy table in [field results](field-results.md).
    0.01 m between the tape and the measured median before using the new value.
 
 ```bash
-ssh "$pi" 'cd ~/hmc-base && .venv/bin/python tools/sensor_check.py --floor --out logs/lab-sensor-check'
+ssh "$pi" '~/hmc-base/robotctl check floor'
+```
+
+The console's Checks tab can also start **Camera pitch check**. These entry
+points let the console release the camera for the job. The report appears under
+`~/hmc-base/logs/sensor-check/`. After the tape and median agree, save a
+backup before editing the measured `camera_height` in Pi parameters. Restart
+the Pi console as in step 2 when the team is ready to use the change.
+
+```bash
+ssh -t "$pi" 'cd ~/hmc-base && cp -p params.json "params.before-floor-$(date +%Y%m%d-%H%M%S).json" && ${EDITOR:-nano} params.json'
 ```
 
 3. Check the front lens and mount against the
@@ -75,8 +94,9 @@ ssh "$pi" 'cd ~/hmc-base && .venv/bin/python tools/sensor_check.py --floor --out
 ```bash
 lab="$HOME/robocup-lab/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$lab/cal"
-python base/jetson/tools/front_cam_bag_cal.py discs --session "$lab/cal/discs.json" --name d1 --layout '50:-20,0,20;80:-20,0,20'
-python base/jetson/tools/front_cam_bag_cal.py discs --session "$lab/cal/discs.json" --name d2 --layout '55:-25,0,25;90:-25,0,25'
+front_url="http://$front_host:8082/snap.jpg"
+python base/jetson/tools/front_cam_bag_cal.py discs --session "$lab/cal/discs.json" --name d1 --layout '50:-20,0,20;80:-20,0,20' --url "$front_url"
+python base/jetson/tools/front_cam_bag_cal.py discs --session "$lab/cal/discs.json" --name d2 --layout '55:-25,0,25;90:-25,0,25' --url "$front_url"
 read -r -p 'Measured F-to-LiDAR offset in metres: ' f_front
 read -r -p 'Measured LiDAR x offset in metres: ' lidar_x
 read -r -p 'Measured front lens distance behind F in metres: ' lens_behind
@@ -98,14 +118,52 @@ python base/jetson/tools/front_cam_bag_cal.py fit "$lab/cal/discs.json" --f-from
 Inspect the detected disk overlays and the fitted JSON. The detector refuses a
 layout if extra red objects are in the picture. If that happens, keep the
 original frame and make a copy with those objects masked out. Run the same
-`discs` command with `--image` pointing at the copy. Keep all calibration disks
-visible and leave their pixels unmodified. Use the calibrated fisheye
+`discs` command with a different `--name`, for example `d1-masked`, and
+`--image` pointing at the copy. Keep all calibration disks visible and leave
+their pixels unmodified. Use the calibrated fisheye
 intrinsics when the same lens and resolution can be verified. If the disc fit is
 underdetermined, or its candidate changes model or intrinsics without fresh
 evidence, keep the existing robot calibration and rerun the procedure with the
-full calibration session. Save the old parameters and calibration before applying
-any measured change. Record lens height, scan-plane height, height spread and the
-front camera floor error in [field results](field-results.md).
+full calibration session. Lay out a fresh set of measured disk locations for
+the check below. Copy the candidate to the Jetson only after it passes.
+
+```bash
+python base/jetson/tools/front_cam_bag_cal.py discs --session "$lab/cal/check.json" --name check --layout '35:20,-20;100:30,0,-30' --url "$front_url"
+python - "$lab/cal/front_camera.json" "$lab/cal/check.json" "$f_front" "$lidar_x" <<'PY'
+import json
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "base/jetson")
+from front_camera import FrontCamera
+
+camera = FrontCamera.load(sys.argv[1])
+checks = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+front = float(sys.argv[3]) + float(sys.argv[4])
+errors = []
+for frame in checks["frames"]:
+    for disk in frame["discs"]:
+        ray = camera.ray(*disk["uv"])
+        if ray[2] >= 0:
+            raise SystemExit("Disk ray misses the floor")
+        pos = camera.position - camera.z / ray[2] * ray
+        want = (front + disk["front_cm"] / 100, disk["left_cm"] / 100)
+        errors.append(math.dist(pos[:2], want))
+worst = max(errors)
+print(f"Worst floor error: {worst:.3f} m")
+raise SystemExit(0 if worst <= 0.02 else 1)
+PY
+```
+
+After the floor check passes, back up and install the candidate while the
+robot is idle. Record lens height, scan-plane height, height spread and
+floor error in [field results](field-results.md).
+
+```bash
+scp "$lab/cal/front_camera.json" "$jetson:~/hmc-follow/front_camera.json.next"
+ssh "$jetson" 'cd ~/hmc-follow && if [ -f front_camera.json ]; then cp -p front_camera.json "front_camera.before-lab-$(date +%Y%m%d-%H%M%S).json"; fi && mv front_camera.json.next front_camera.json'
+```
 
 ## 4. Capture and compare the bag models on the front camera
 
@@ -115,10 +173,10 @@ fallen poses, both sides, lighting changes, several distances, and a separate
 empty-floor group. The commands below store images, logs and labels under the laptop's home directory.
 
 ```bash
-python base/jetson/tools/capture_front.py "$lab/pink" --every 1 --min-diff 3
-python base/jetson/tools/capture_front.py "$lab/um" --every 1 --min-diff 3
-python base/jetson/tools/capture_front.py "$lab/previous" --every 1 --min-diff 3
-python base/jetson/tools/capture_front.py "$lab/empty" --every 1 --min-diff 3
+python base/jetson/tools/capture_front.py "$lab/pink" --host "$front_host" --every 1 --min-diff 3
+python base/jetson/tools/capture_front.py "$lab/um" --host "$front_host" --every 1 --min-diff 3
+python base/jetson/tools/capture_front.py "$lab/previous" --host "$front_host" --every 1 --min-diff 3
+python base/jetson/tools/capture_front.py "$lab/empty" --host "$front_host" --every 1 --min-diff 3
 ```
 
 Stop each capture with Ctrl-C before moving on. Label the bags and handles in
@@ -137,7 +195,11 @@ done
 python base/jetson/tools/eval_bag_seg.py "$lab/empty" --labels "$lab/empty-labels" --out "$lab/empty-overlays" --model "$v3" --model "$v5"
 ```
 
-Keep the existing v3 engine unless the v5 candidate met its offline gates and
+The [v5 CPU result](../jetson/models/README.md#v5-cpu-experiment-2026-12-02)
+failed the offline gates. Use these commands to compare it, and keep v3 selected.
+For a future candidate, require recall of at least 0.9 on each phone bag and on
+DS4's second red bag, DS4 recall and mean IoU at least as high as v3, and zero
+false bags on empty frames. An engine switch also requires that candidate's
 recall on these front-camera frames is at least 0.9 on each bag at mask IoU 0.5,
 with no false bags on the empty floor. Record counts and hashes in
 [field results](field-results.md). For an approved candidate, build a separate
@@ -147,7 +209,7 @@ archive on the Jetson before building.
 ```bash
 scp "$v5" "$jetson:~/hmc-follow/models/bag11n-seg-v5_480x640.onnx"
 ssh "$jetson" 'cd ~/hmc-follow/models && sha256sum bag11n-seg-v5_480x640.onnx'
-ssh "$jetson" 'cd ~/hmc-follow/models && /usr/bin/trtexec --onnx=bag11n-seg-v5_480x640.onnx --saveEngine=bag11n-seg-v5_480x640.engine --fp16 --skipInference'
+ssh "$jetson" 'cd ~/hmc-follow/models && engine_tool=$(command -v trtexec || printf /usr/bin/trtexec) && "$engine_tool" --onnx=bag11n-seg-v5_480x640.onnx --saveEngine=bag11n-seg-v5_480x640.engine --fp16 --skipInference'
 ```
 
 With the arm and agent stopped by their teams, save any existing settings and
@@ -192,20 +254,20 @@ with `PRECHECK`, `READY`, `ENROLLING`, `FOLLOWING`. A staged stop can log
 | F6 Queue | 3 runs through `RETURNING`. The follower's separate run log records `queue`, while `events.jsonl` keeps `RETURNING`. | Arrange a slow queue the base can keep up with. Stay behind its tail for at least 10 s, gap at most 2 m, zero contacts. |
 | F7 Full | 3 runs through `DONE`, outcome `SUCCESS`. | Correct bag delivered, no contact and success by 300 s. Score every run on the printed sheet, including partial credit. Record any safety return after the clock separately. |
 
-Copy the two logs and place your measurements in the per-trial folder. Replace
-the run ID with the console's current run ID. The commands log covers multiple
-runs and must include the matching task start.
+Copy the two logs before starting another run. Use `mission.run_id` from the
+console API. The commands log covers multiple runs and must include the
+matching task start.
 
 ```bash
-read -r -p 'Run ID shown in the console: ' run
-read -r -p 'Trial (F1 through F7): ' trial
+run=$(ssh "$pi" 'curl -fsS http://127.0.0.1:8081/api/state' |
+  python -c 'import json, sys; print(json.load(sys.stdin)["mission"]["run_id"] or "")')
+test -n "$run" || { echo "No mission run ID"; exit 1; }
 mkdir -p "$lab/$run"
 scp "$pi:~/hmc-base/logs/$run/events.jsonl" "$lab/$run/"
 scp "$pi:~/hmc-base/logs/console/commands.jsonl" "$lab/$run/"
-python base/tools/check_field_run.py "$trial" "$lab/$run/events.jsonl" "$lab/$run/commands.jsonl" "$lab/$run/observations.json"
 ```
 
-Create `observations.json` before the last command. All cases require
+Create `observations.json` in the trial folder. All cases require
 `contacts` (integer). Include these fields for the trial you ran:
 
 | Trial | Additional observation fields |
@@ -219,6 +281,12 @@ Create `observations.json` before the last command. All cases require
 | F7 | `bag_delivered`, `score` (integer from the referee sheet) |
 
 The booleans are JSON `true` or `false`. The checker reads only the three files.
+
+```bash
+read -r -p 'Trial (F1 through F7): ' trial
+python base/tools/check_field_run.py "$trial" "$lab/$run/events.jsonl" "$lab/$run/commands.jsonl" "$lab/$run/observations.json"
+```
+
 Record each run as passed or failed in the Field trials table in
 [field results](field-results.md), with the measured values and the location of
 the private evidence. Do not publish raw logs, photos or personal identifiers.

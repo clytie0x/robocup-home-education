@@ -2,12 +2,16 @@
 import json
 import subprocess
 import sys
+import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import pytest
-
 TOOL = Path(__file__).resolve().parents[2] / "tools/check_field_run.py"
+if not TOOL.is_file():
+    raise unittest.SkipTest("the field checker is a laptop tool in the repository")
+
+import pytest  # noqa: E402
+
 START = datetime(2026, 12, 2, 14, 0, tzinfo=timezone(timedelta(hours=7)))
 OUTWARD = ["PRECHECK", "READY", "ENROLLING", "FOLLOWING"]
 POINTING = OUTWARD + ["CONFIRM_CAR", "AT_CAR", "POINTING"]

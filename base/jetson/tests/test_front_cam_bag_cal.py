@@ -22,6 +22,8 @@ PLACES = [(20, 0, 30), (35, 0, 30), (50, 0, 30), (30, 15, 30), (30, -15, 30), (4
 def test_cli_fits_disc_observations_with_the_measured_mount_and_lens(tmp_path):
     folder = Path(__file__).resolve().parents[3] / "docs/calibration/front-camera-2026-11-20-discs"
     prior = folder / "front_camera_2026-11-20.json"
+    if not prior.is_file():
+        raise unittest.SkipTest("the calibration archive is only in the repository")
     output = tmp_path / "front_camera.json"
     assert bc.main(["fit", str(folder / "discs.json"), "--initial", str(prior), "--free", "y,yaw,pitch",
                     "--write", str(output)]) == 0
