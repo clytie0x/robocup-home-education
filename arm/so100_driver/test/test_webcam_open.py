@@ -2,6 +2,9 @@
 import os
 import sys
 
+import pytest
+
+pytest.importorskip("fcntl", reason="The webcam server uses POSIX file locks at import time")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 import webcam_view  # noqa: E402

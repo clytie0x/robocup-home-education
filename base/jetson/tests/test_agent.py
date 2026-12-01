@@ -13,6 +13,9 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip("fcntl", reason="The Jetson agent uses POSIX file locks at import time")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import agent  # noqa: E402
