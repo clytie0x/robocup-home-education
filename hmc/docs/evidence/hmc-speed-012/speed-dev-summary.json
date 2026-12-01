@@ -1,0 +1,154 @@
+{
+  "current": {
+    "n_cells": 360,
+    "n_seed_blocks": 20,
+    "totals": {
+      "score": 184350,
+      "timeout": 360,
+      "contacts": 3
+    },
+    "metrics": {
+      "score": {
+        "mean": 512.0833333333334,
+        "ci95": [
+          511.25,
+          512.5
+        ]
+      },
+      "timeout": {
+        "mean": 1,
+        "ci95": [
+          1,
+          1
+        ]
+      },
+      "contacts": {
+        "mean": 0.008333333333333333,
+        "ci95": [
+          0,
+          0.024999999999999998
+        ]
+      }
+    }
+  },
+  "skip-queue": {
+    "n_cells": 360,
+    "n_seed_blocks": 20,
+    "totals": {
+      "score": 184350,
+      "timeout": 360,
+      "contacts": 3
+    },
+    "metrics": {
+      "score": {
+        "mean": 512.0833333333334,
+        "ci95": [
+          511.25,
+          512.5
+        ]
+      },
+      "timeout": {
+        "mean": 1,
+        "ci95": [
+          1,
+          1
+        ]
+      },
+      "contacts": {
+        "mean": 0.008333333333333333,
+        "ci95": [
+          0,
+          0.024999999999999998
+        ]
+      }
+    },
+    "delta": {
+      "score": {
+        "mean": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ]
+      },
+      "timeout": {
+        "mean": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "contacts": {
+        "mean": 0.0,
+        "ci95": [
+          0,
+          0
+        ]
+      }
+    },
+    "signed_rank": {
+      "zeros": 20,
+      "p": null,
+      "reason": "All paired differences were zero"
+    }
+  },
+  "budget-queue": {
+    "n_cells": 360,
+    "n_seed_blocks": 20,
+    "totals": {
+      "score": 184350,
+      "timeout": 360,
+      "contacts": 3
+    },
+    "metrics": {
+      "score": {
+        "mean": 512.0833333333334,
+        "ci95": [
+          511.25,
+          512.5
+        ]
+      },
+      "timeout": {
+        "mean": 1,
+        "ci95": [
+          1,
+          1
+        ]
+      },
+      "contacts": {
+        "mean": 0.008333333333333333,
+        "ci95": [
+          0,
+          0.024999999999999998
+        ]
+      }
+    },
+    "delta": {
+      "score": {
+        "mean": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ]
+      },
+      "timeout": {
+        "mean": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "contacts": {
+        "mean": 0.0,
+        "ci95": [
+          0,
+          0
+        ]
+      }
+    },
+    "signed_rank": {
+      "zeros": 20,
+      "p": null,
+      "reason": "All paired differences were zero"
+    }
+  }
+}
