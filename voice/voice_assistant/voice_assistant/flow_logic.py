@@ -30,14 +30,14 @@ Fixes vs. the original drawing
 import math
 import re
 
-from voice_assistant.input_safety import finite_seconds
+from voice_assistant.input_safety import UNAVAILABLE_MOTION, finite_seconds
 
 LISTENING, PICKING_BAG, ANNOUNCE_READY, FOLLOWING, DROPPING_BAG, ERROR, ASK_FOLLOW = (
     "listening", "picking_bag", "announce_ready", "following", "dropping_bag", "error", "ask_follow")
 YES = re.compile(r"^\W*(yes|yeah|yep|yup|ya|sure|ok|okay|alright|all right|please|of course|go ahead|let'?s go|"
                  r"come on|do it|follow)\b", re.I)
 NO = re.compile(r"^\W*(no|nope|nah|not now|not yet|don'?t|wait|later)\b|\b(wait here|stay here)\b", re.I)
-MOTION = {"move_forward", "move_backward", "turn", "go_to", "look_at"}
+MOTION = {"move_forward", "move_backward", "turn"}
 # Other names teammates' nodes may send for the same event (unknown events are only logged, never a crash)
 EVENT_ALIASES = {"drop_success": "drop_done", "grab_done": "grab_success", "pick_success": "grab_success",
                  "pick_failed": "grab_failed", "person_seen": "see_person", "person_lost": "lost_person"}
@@ -304,6 +304,8 @@ class FlowLogic:
             if a == "beatbox":
                 out = self._say(reply or "Okay, check this out!", now)
                 return out + ([("play", self.beatbox_file)] if self.beatbox_file else [])
+            if a in UNAVAILABLE_MOTION:
+                return self._say(UNAVAILABLE_MOTION[a], now)
             if a in MOTION:
                 return [("cmd", {"action": a, "params": params})] + (self._say(reply, now) if reply else [])
             return self._say(reply, now) if reply else []       # chat / didn't understand

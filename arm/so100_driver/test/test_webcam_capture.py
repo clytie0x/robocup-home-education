@@ -3,10 +3,13 @@ import importlib.util
 import unittest
 from pathlib import Path
 
+import pytest
+
 VIEW = Path(__file__).resolve().parents[2] / "webcam_view.py"
 
 
 def load_view():
+    pytest.importorskip("fcntl", reason="The webcam server uses POSIX file locks at import time")
     spec = importlib.util.spec_from_file_location("webcam_view_under_test", VIEW)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

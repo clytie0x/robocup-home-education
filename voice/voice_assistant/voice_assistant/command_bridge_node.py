@@ -4,7 +4,8 @@ This is the place to connect the voice system to YOUR robot.
 - move_forward / move_backward / turn / stop  -> open-loop timed Twist on /cmd_vel (stop also calls /arm/stop)
 - carry_bag                                    -> stop, then std_msgs/Empty on carry_topic (grab / hold the bag)
 - drop_bag                                     -> stop, then std_msgs/Empty on drop_topic (gripper/servo node)
-- go_to / follow_me / look_at                  -> TODO: hook into Nav2, a follower node, a pan-tilt, ...
+- go_to / look_at                              -> stop timed motion and report why the action is unavailable
+- follow_me                                    -> stop timed motion and leave following to the base bridge
 
 Replace or extend `_dispatch()` for your robot. Keep the safety limits.
 """
@@ -16,7 +17,7 @@ from geometry_msgs.msg import Twist
 from std_msgs.msg import Empty, String
 from std_srvs.srv import Trigger
 
-from voice_assistant.input_safety import MotionLimits, accepted_command, plan_motion
+from voice_assistant.input_safety import UNAVAILABLE_MOTION, MotionLimits, accepted_command, plan_motion
 
 try:                                   # SO-100 arm state (optional: only if so100_interfaces is built here)
     from so100_interfaces.msg import ArmState
@@ -119,10 +120,11 @@ class CommandBridge(Node):
             else:
                 self.get_logger().info("drop_bag -> stopped (arm handled by arm_action_bridge)")
             self._state("bag dropped")
-        elif action in ("go_to", "follow_me", "look_at"):
-            # TODO: send a Nav2 NavigateToPose goal, start a follower, move the head, etc.
-            self.get_logger().info(f'[TODO] {action} target={prm.get("target")}')
-            self._state(f"{action} not implemented yet")
+        elif action == "follow_me" or action in UNAVAILABLE_MOTION:
+            if self.until:
+                self.until = 0.0
+                self.pub.publish(Twist())
+            self._state(UNAVAILABLE_MOTION.get(action, "The person follower handles follow_me."))
         else:
             self.get_logger().info(f"ignored action: {action}")
 

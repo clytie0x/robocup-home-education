@@ -12,6 +12,10 @@ Rows of sections 1 to 3 updated 2026-11-21 from `base/docs/hardware-assessment-2
 
 ## 1. Wheeled base
 
+The real-base plant guard remains an expected failure. The simulation sometimes asks the parked base to turn
+at `0 < |w| < 0.10 rad/s`, below its turning dead zone. See
+[`test_plant.py`](../../hmc/tests/test_plant.py).
+
 | Need | Why (from the simulation) | State today | How to close it |
 |---|---|---|---|
 | Top speed 0.5 m/s | At 0.12 m/s no run finishes in 5:00; at 0.3 m/s about 1 run in 5 times out on the long maps; at 0.5 m/s none does | About 0.12 m/s at full PWM on the firmware flashed 2026-11-14 ("Top speed on the floor is a hardware limit", 2026-11-15); 0.12 to 0.13 m/s on the old firmware (Task 2) | The cap is the motor supply, the L298N and the motors, not the firmware. Not measured yet: the motor voltage under load and the motors' rated voltage |

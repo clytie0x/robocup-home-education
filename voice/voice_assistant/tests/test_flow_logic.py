@@ -3,6 +3,8 @@
 The class is pure and now lives in flow_logic.py, so it is importable here; flow_node.py keeps only the
 rclpy node and the topic wiring.
 """
+import pytest
+
 from voice_assistant.flow_logic import (ANNOUNCE_READY, ASK_FOLLOW, ERROR, FOLLOWING, LISTENING,
                                         PICKING_BAG, FlowLogic, ready_to_start)
 
@@ -58,6 +60,19 @@ def test_follow_me_makes_it_ready_and_following():
     flow.on_speaking(False, 3.0)
     out = flow.on_tick(3.5)                               # speech done, the operator is in view
     assert states(out) == [FOLLOWING] and actions(out) == ["follow_me"]
+
+
+@pytest.mark.parametrize(("action", "reply", "refusal"), [
+    ("go_to", "Going to the kitchen.", "I cannot go to named places without navigation."),
+    ("look_at", "Looking at the table.", "I cannot aim the camera at named objects."),
+])
+def test_unavailable_motion_is_refused_instead_of_confirmed(action, reply, refusal):
+    flow = FlowLogic()
+    flow.start(0.0)
+    out = flow.on_intent({"action": action, "params": {"target": "kitchen"}, "reply": reply}, 1.0)
+    assert actions(out) == []
+    assert [(kind, text) for kind, text in out if kind == "say"] == [("say", refusal)]
+    assert flow.state == LISTENING
 
 
 def test_losing_the_person_while_following_is_an_error():

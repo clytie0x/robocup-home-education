@@ -8,6 +8,12 @@ import json
 import math
 
 
+UNAVAILABLE_MOTION = {
+    "go_to": "I cannot go to named places without navigation.",
+    "look_at": "I cannot aim the camera at named objects.",
+}
+
+
 def finite_seconds(value, fallback, allow_zero=True):
     """A finite number of seconds, or `fallback` when value is missing, negative, or not finite.
 
