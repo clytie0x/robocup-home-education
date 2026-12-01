@@ -71,7 +71,9 @@ python -m hmc.run --map eindhoven2024 --bystanders 10 --noise realistic --seed 3
 python -m hmc.robustness --seeds 20 --bystanders 10 --noise realistic
 ```
 
-`--bystanders N` adds N passers-by. `--noise off|realistic|hard` adds sensor noise. `--seed` changes both. `hmc.robustness` runs every map with seeds 0 to N-1 and prints how many runs ended in DONE with all 1115 points, without touching anything.
+`--bystanders N` adds N passers-by. `--noise off|realistic|hard` adds sensor noise. `--seed` changes both.
+`hmc.robustness` counts runs that ended in DONE with 1115 points and no contacts. It exits with status 1
+when any run misses that bar. The 120-run example above reported 109 successes on Windows on 2026-12-02.
 
 Speeds: `--robot-speed V` sets the robot's top speed in m/s (default 1.0) and `--operator-speed V` the operator's natural walking speed (default 1.2). Both work on `hmc.run` and `hmc.robustness`. The base speeds up and brakes at up to 0.5 m/s^2. At the start the robot asks the operator to walk at 0.8 x its top speed, and when it falls more than 4 m behind it asks them to wait. For example:
 
@@ -91,7 +93,9 @@ If the robot does not see the operator for more than 2 s while following, it sea
 | `src/hmc/navigation.py` | Follow a person or go to a point, planning around obstacles with A* |
 | `src/hmc/manipulation.py` | Pick and place a bag (a state flag, no real grasp) |
 | `src/hmc/hri.py` | What the robot says |
-| `src/hmc/task.py` | The state machine that decides what to do next |
+| `src/hmc/task.py` | State machine for the simulation |
+| `src/hmc/flow.py` | Event-driven mission executive for the Pi console |
+| `src/hmc/follower.py`, `queue.py`, `route.py` | Shared person following, queue and return decisions |
 | `src/hmc/scoresheet.py` | The scoresheet and the referee that fills it in |
 | `src/hmc/plotting.py` | Draws `trajectory.png` |
 | `src/hmc/maps.py` | The scenario maps you can pick with `--map` |

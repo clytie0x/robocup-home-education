@@ -8,6 +8,12 @@ the Pi console runs `hmc.flow.HmcFlow`. See the
 [hardware assessment](hardware-assessment-2026-11-13.md) for the earlier speed
 comparison and [field results](field-results.md) for evidence from the robot.
 
+The [0.12 m/s study](../../hmc/docs/evidence/hmc-speed-012/results.md) averaged
+512.50 points in 360 held-out cases. All 360 timed out at 300 s. Two alternative
+queue policies tied on development, so the held-out runs used the baseline.
+The study uses the simulated follower and queue, with `HmcFlow` for some
+transitions. It leaves the Pi's executive and field acceptance criteria in place.
+
 Rows of sections 1 to 3 updated 2026-11-21 from `base/docs/hardware-assessment-2026-11-13.md` and the code.
 
 ## 1. Wheeled base
