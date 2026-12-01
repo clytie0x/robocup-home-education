@@ -12,12 +12,13 @@ were outside the measurement.
 |---|---:|---:|---:|---:|
 | current | 360 | 512.50 [512.50, 512.50] | 360/360 (100.00 [100.00, 100.00]%) | 0 (0.0000 [0.0000, 0.0000] per run) |
 
-The 360 rows cover all six maps and three bags at each of 20 held-out seeds.
-The return step was reached in 300 of 360 cells. The simulator clock
-reported 300.0 s in all 360. These simulated runs did not finish the task.
-The percentile interval for the observed timeout fraction is degenerate
-because every seed block timed out. It does not give a certainty bound for
-other maps, operators or hardware.
+The 360 runs cover six maps and three bags at each of 20 held-out seeds.
+The three bags gave identical outcomes within each of the 120 map/seed
+groups. The return step was reached in 300 cells, but none earned the
+re-reach or queue row. The clock reported 300.0 s in every run.
+The score, timeout and contact intervals all collapsed because the
+20 seed blocks gave the same means. The bootstrap holds the maps fixed.
+These intervals do not describe variation across maps or predict field outcomes.
 
 ### Scores by map
 
@@ -40,8 +41,10 @@ Both queue policies had a paired mean score difference of 0.00 points,
 95% seed-block bootstrap interval [0.00, 0.00]. The paired differences in
 timeouts and contacts were also zero. All 20 signed-rank inputs were zero,
 so there was no nonzero rank or symmetry to test and no Wilcoxon p-value.
-The protocol selected no alternative for the held-out run. These are
-screening diagnostics from the development seeds.
+The protocol selected no alternative for the held-out run. The runs that
+started returning were still in `RETURNING` at the cutoff. The study
+cannot tell whether a queue choice would matter with enough time to
+reach the queue and earn bonus points. These are development diagnostics.
 
 ## Method review
 
@@ -62,7 +65,9 @@ the `hmc/src` tree from `4ba5d46` (also the source tree in the development
 run's worktree `d6ee825`). The tree object ID was `a13a0ea8b67bd8bd59454f99af20ef810fdaef20`.
 Use that source for the two runs and the evidence directory from this commit
 for the harness. From PowerShell, after setting `$runFolder` to a new
-directory outside the repository:
+directory outside the repository. [Run evidence](run-evidence.md) records
+the observed start and finish, the winner selection and the independently
+recomputed checks.
 
 ```powershell
 git worktree add --detach "$runFolder/source" 4ba5d46
@@ -70,10 +75,12 @@ $env:PYTHONPATH = "$runFolder/source/hmc/src"
 $study = "hmc/docs/evidence/hmc-speed-012"
 python "$study/study.py" dev "$runFolder/dev.csv" --workers 12
 $winner = python "$study/summarize.py" "$runFolder/dev.csv" --winner-only
+python "$study/summarize.py" "$runFolder/dev.csv" > "$runFolder/dev-summary.json"
 python "$study/study.py" test "$runFolder/test.csv" --winner $winner --workers 16
-python "$study/summarize.py" "$runFolder/test.csv"
+python "$study/summarize.py" "$runFolder/test.csv" > "$runFolder/test-summary.json"
 ```
 
-The CSV files contain every cell. Generated summaries and their cross-checks
-are listed in `SHA256SUMS`. Seed ranges, contact definition and bootstrap
-sampling are in [the protocol](protocol.md).
+The raw writer uses CRLF. The committed files use LF; normalize the line
+endings before comparing hashes in `SHA256SUMS`. The CSV files contain
+every cell. Seed ranges, contact definition and bootstrap sampling are in
+[the protocol](protocol.md).
