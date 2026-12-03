@@ -14,3 +14,5 @@ Lifecycle state: `unconfirmed`.
 
 See [base setup](base/README.md), [voice setup](voice/README.md), [Help Me Carry](hmc/README.md) and
 [arm setup](arm/README.md). The Pi's entry point is [the console](base/pi/console.py).
+
+New team members and coding agents: start with [AGENTS.md](AGENTS.md) and the [V2 migration plan](docs/architecture/v2-migration.md).

@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -22,6 +25,12 @@ jobs:
           .venv/bin/pip install -e ".[dev,plot]"
       - name: Run tests
         run: .venv/bin/pytest -q
+      - name: Incident regressions (HMC)
+        run: >-
+          .venv/bin/python ../.github/run_incident_tests.py
+          tests/test_flow.py::test_invalid_robot_pose_does_not_replace_the_last_finite_pose
+          tests/test_flow.py::test_bag_retry_waits_for_the_link_and_runs_once_on_recovery
+          tests/test_flow.py::test_a_recovered_link_does_not_replay_a_cancelled_bag_retry
       - name: Run scenario
         run: .venv/bin/python -m hmc.run --out out
       - name: Upload outputs
@@ -45,9 +54,26 @@ jobs:
       - name: base/pi
         working-directory: base/pi
         run: python -m pytest -q
+      - name: Incident regressions (Pi)
+        working-directory: base/pi
+        run: >-
+          python ../../.github/run_incident_tests.py
+          tests/test_run_follow.py::Loop::test_a_stalled_planner_never_sends_its_stale_command
+      - name: Field evidence, deploy version and API contract regressions
+        working-directory: base/pi
+        run: >-
+          python ../../.github/run_incident_tests.py
+          tests/test_field_run.py::test_f3_requires_the_robot_to_pick_the_bag
+          tests/test_deploy.py::test_colcon_failure_fails_deploy_before_writing_optional_version
+          tests/test_plan_wire.py
       - name: base/jetson
         working-directory: base/jetson
         run: python -m pytest -q
+      - name: Incident regressions (Jetson)
+        working-directory: base/jetson
+        run: >-
+          python ../../.github/run_incident_tests.py
+          tests/test_hmc_flow.py::ChoosingTest::test_a_camera_fallback_without_a_base_link_releases_the_choice
       - name: base/firmware tools
         working-directory: base/firmware/tools
         run: python -m pytest -q
@@ -95,3 +121,35 @@ jobs:
           pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Test
         run: python -m pytest -q
+
+  diff-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Self-test the diff policy
+        run: python .github/test_check_new_debt.py
+      - name: Check PR for newly introduced unfinished code
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --check "$PR_BASE...$PR_HEAD"
+          python .github/check_new_debt.py "$PR_BASE" "$PR_HEAD"
+
+  required-ci:
+    name: RoboCup required CI
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [test, robot, firmware-proofs, rl-grasp, diff-hygiene]
+    steps:
+      - name: Reject failures, skips and cancellations
+        env:
+          JOB_RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          python -c 'import json, os, sys; r = json.loads(os.environ["JOB_RESULTS"]); print(r); sys.exit(0 if len(r) == 5 and all(x == "success" for x in r) else 1)'
