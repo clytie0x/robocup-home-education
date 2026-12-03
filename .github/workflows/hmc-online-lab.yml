@@ -101,3 +101,25 @@ jobs:
           name: hmc-delay-${{ github.sha }}
           path: ${{ runner.temp }}/hmc-delay/
           if-no-files-found: error
+
+  follow-tuning:
+    name: Held-out follow hysteresis sweep
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compare follow hysteresis on held-out seeds
+        run: |
+          python -m pip install -e "./hmc[plot]"
+          python experiments/hmc_online_lab/follow_tuning.py --out "$RUNNER_TEMP/hmc-follow"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hmc-follow-${{ github.sha }}
+          path: ${{ runner.temp }}/hmc-follow/
+          if-no-files-found: error

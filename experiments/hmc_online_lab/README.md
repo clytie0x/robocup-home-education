@@ -75,3 +75,21 @@ Run `distance_bounds.py` unchanged against the shipped maps to determine where c
 ```
 
 The second command compares queue-aware turn prediction, that plus delay-aware braking, and those plus 5 cm of extra stopping margin. The scorer, 300 s duration gate, wheel model and speed cap are not changed. The extra policy is simulation-only. Qualification requires 1115 points, a completed mission within 300 s, and zero contact. Contact is sampled at simulation ticks; no field conclusion can be drawn.
+
+## Delay-aware round (server, same speed cap and original scoring)
+
+Held-out stress seeds 101 and 113. The four layouts that pass the simple distance screen were each run once with measured limits and twice with stress.
+
+| Controller | Measured: reach / contacts / full (4) | Stress: reach / contacts / full (8) |
+| --- | --- | --- |
+| Predict queued turns | 4 / 0 / 0 | 5 / 4 / 0 |
+| Predict + measured braking | 3 / 0 / 0 | 6 / 3 / 0 |
+| Predict + braking + clearance margin | 3 / 0 / 0 | 6 / 4 / 0 |
+
+Best score was 615/1115. On default, the clearance candidate picked the correct bag in the 2D model at about 281 s and began returning, but at timeout it was still more than 12 m from home. Going forward safely and budget for the return are separate constraints. A minimum turn speed or extra planning margin alone is not enough.
+
+The follow-gap sensitivity sweep added 18 trials on default and Bordeaux, including seeds 127 and 149. The control reached in 6/6 and contacted in 3/6; earlier resume reached in 5/6 and contacted in 3/6; earlier resume with hysteresis reached in 5/6 and contacted in 2/6. No full mission passed; best remained 615/1115. This narrows the next change to contact-aware tracking and time lost on the outbound leg rather than blind retuning of restart gap.
+
+```sh
+.venv-hmc-lab/bin/python experiments/hmc_online_lab/follow_tuning.py --out /tmp/hmc-follow
+```
