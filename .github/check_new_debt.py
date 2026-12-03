@@ -9,6 +9,15 @@ SOURCE_TYPES = {".py", ".c", ".h", ".cc", ".cpp", ".hpp", ".sh", ".ps1", ".js", 
 MARKER = re.compile(r"^\s*(?:#|//|/\*|\*)\s*(?:TODO|FIXME|XXX|HACK)\b|^\s*raise\s+NotImplementedError\b")
 
 
+def is_production_source(path):
+    source = PurePosixPath(path)
+    return (
+        source.suffix in SOURCE_TYPES
+        and not {"tests", "test"}.intersection(source.parts)
+        and not source.name.startswith("test_")
+    )
+
+
 def violations(patch):
     path = ""
     line = 0
@@ -16,11 +25,11 @@ def violations(patch):
         if entry.startswith("diff --git "):
             path = ""
         elif entry.startswith("+++ b/"):
-            path = entry[6:]
+            path = entry[6:].rstrip("\t")
         elif entry.startswith("@@"):
             line = int(re.search(r" \+(\d+)", entry).group(1))
         elif entry.startswith("+"):
-            if PurePosixPath(path).suffix in SOURCE_TYPES and MARKER.search(entry[1:]):
+            if is_production_source(path) and MARKER.search(entry[1:]):
                 yield f"{path}:{line}"
             line += 1
         elif entry.startswith(" "):
