@@ -1,0 +1,149 @@
+name: HMC online experiment
+
+on:
+  push:
+    branches: [experiment/hmc-online-lab]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hmc-online-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: C++ build and seeded online comparison
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the existing simulator in an isolated environment
+        run: |
+          python -m venv "$RUNNER_TEMP/hmc-venv"
+          "$RUNNER_TEMP/hmc-venv/bin/python" -m pip install -e "./hmc[dev,plot]"
+      - name: Build and package the native module without a robot
+        run: |
+          cmake -S experiments/hmc_online_lab/cpp -B "$RUNNER_TEMP/hmc-build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/hmc-build" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/hmc-build" --output-on-failure
+          cmake --install "$RUNNER_TEMP/hmc-build" --prefix "$RUNNER_TEMP/artifacts/package"
+      - name: Record versions and evaluate paired maps
+        run: |
+          git rev-parse HEAD > "$RUNNER_TEMP/artifacts/git-commit.txt"
+          g++ --version > "$RUNNER_TEMP/artifacts/compiler.txt"
+          "$RUNNER_TEMP/hmc-venv/bin/python" -m pip freeze > "$RUNNER_TEMP/artifacts/python-requirements.txt"
+          "$RUNNER_TEMP/hmc-venv/bin/python" experiments/hmc_online_lab/benchmark.py \
+            --library "$RUNNER_TEMP/hmc-build/libhmc_turn_policy.so" \
+            --out "$RUNNER_TEMP/artifacts/matrix" --workers 2 --extended
+      - name: Render synthetic camera diagnostic
+        if: "!cancelled()"
+        run: |
+          "$RUNNER_TEMP/hmc-venv/bin/python" -m pytest -q experiments/hmc_online_lab/test_camera_capture.py
+          "$RUNNER_TEMP/hmc-venv/bin/python" experiments/hmc_online_lab/capture_camera.py \
+            --out "$RUNNER_TEMP/artifacts/camera"
+      - name: Upload package, maps, results and camera diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hmc-online-lab-${{ github.sha }}
+          path: ${{ runner.temp }}/artifacts/
+          if-no-files-found: error
+
+  pulse:
+    name: Pulse candidate on measured and stress maps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run both pulse profiles
+        run: |
+          python -m pip install -e "./hmc[plot]"
+          python experiments/hmc_online_lab/pulse_probe.py --out "$RUNNER_TEMP/pulse/measured"
+          python experiments/hmc_online_lab/pulse_probe.py --stress --out "$RUNNER_TEMP/pulse/stress"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hmc-pulse-${{ github.sha }}
+          path: ${{ runner.temp }}/pulse/
+          if-no-files-found: error
+
+  delay-qualification:
+    name: Delay-aware controller trials (simulation only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MPLBACKEND: Agg
+      PYTHONPATH: hmc/src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify distance bound and evaluate new seeds
+        run: |
+          python -m pip install -e "./hmc[dev,plot]"
+          python -m pytest -q experiments/hmc_online_lab/test_distance_bounds.py
+          python experiments/hmc_online_lab/delay_probe.py --out "$RUNNER_TEMP/hmc-delay" --stress-seeds 101 113 --workers 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hmc-delay-${{ github.sha }}
+          path: ${{ runner.temp }}/hmc-delay/
+          if-no-files-found: error
+
+  follow-tuning:
+    name: Held-out follow hysteresis sweep
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compare follow hysteresis on held-out seeds
+        run: |
+          python -m pip install -e "./hmc[plot]"
+          python experiments/hmc_online_lab/follow_tuning.py --out "$RUNNER_TEMP/hmc-follow"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hmc-follow-${{ github.sha }}
+          path: ${{ runner.temp }}/hmc-follow/
+          if-no-files-found: error
+
+  clock-comparison:
+    name: 300 s rules vs extended mission diagnostic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Replay matched scenarios with and without the contest cutoff
+        run: |
+          python -m pip install -e "./hmc[plot]"
+          mkdir -p "$RUNNER_TEMP/hmc-clock"
+          git rev-parse HEAD > "$RUNNER_TEMP/hmc-clock/git-commit.txt"
+          python experiments/hmc_online_lab/clock_comparison.py --out "$RUNNER_TEMP/hmc-clock" --workers 4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hmc-clock-${{ github.sha }}
+          path: ${{ runner.temp }}/hmc-clock/
+          if-no-files-found: error
