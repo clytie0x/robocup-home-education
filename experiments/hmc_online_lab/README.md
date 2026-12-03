@@ -1,0 +1,39 @@
+# HMC online experiment lab
+
+**Experimental branch only. Do not deploy it.** Scope assumption: “first task” means a Help Me Carry demonstration, beginning with following an operator to a car (F1). F2 bag selection and F3 lift are separate steps; F7 is the whole competition scenario. See the [field protocol](../../base/docs/lab-day.md). The lab does not change live controller code, load a physical camera, alter wheel parameters, or use credentials.
+
+## Five modules and intended packages
+
+| Module | What existing hardware can do | Package boundary |
+| --- | --- | --- |
+| STM32 motor/encoder executor | Drive the base, read wheels, keep its own watchdog | Existing firmware build artifact plus proof/test log; not flashed |
+| Pi mission/base gateway | Own the mission, LiDAR/odometry, local stop and drive; keep a local planner option | ARM64 Pi service bundle and version manifest, planned; not built for the board here |
+| Jetson perception/arm | Existing front camera and tracking/detection; SO-100 and ROS actuation for later demo steps | Jetson-native perception/arm package with calibration kept separately; not built here |
+| Portable turn policy | No external hardware; compare Python/C++ on the same deterministic motion | C++17 shared library, exported C ABI and installable CMake package on x86_64 |
+| Evaluation/server | Existing x86_64 server for 2D, MuJoCo, diagnostics and optional asynchronous inference experiments | Python virtual environment + checksummed source revision and CI artifact; no request from this system can move a robot |
+
+Use one mission authority; transport is only at module boundaries where needed. Do not move stop or emergency behavior to the server. Optional model results should have request/version IDs, expiry and a local fallback, but no model service was deployed by this experiment.
+
+## How to reproduce
+
+Run from the repo root, without the robot on the network:
+
+```sh
+python3 -m venv .venv-hmc-lab
+.venv-hmc-lab/bin/python -m pip install -e "./hmc[plot]"
+cmake -S experiments/hmc_online_lab/cpp -B /tmp/hmc-lab-build -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/hmc-lab-build --parallel 2
+ctest --test-dir /tmp/hmc-lab-build --output-on-failure
+cmake --install /tmp/hmc-lab-build --prefix /tmp/hmc-lab-package
+MPLBACKEND=Agg .venv-hmc-lab/bin/python experiments/hmc_online_lab/benchmark.py \
+  --library /tmp/hmc-lab-build/libhmc_turn_policy.so --out /tmp/hmc-lab-results --extended
+.venv-hmc-lab/bin/python experiments/hmc_online_lab/capture_camera.py --out /tmp/hmc-lab-camera
+```
+
+## Experiment design and decision
+
+- **Controls:** six existing named layouts, same input/seed for each paired policy; ideal original 2D simulator as a positive control. Measured baseline keeps the same 0.12 m/s limit, dead zones and 0.40 s delay. Stress adds seeded bystanders, simulated sensor noise and wheel odometry. The matrix is a bounded benchmark, not a search over every setting.
+- **Candidates:** legacy command, suppress a too-small in-place command (could stall), or floor it to the measured threshold (could oscillate or hit something). For each policy compare native and Python reference on default-map measured/stress trajectories and check trace hashes, not only final score. This is only the turn-policy slice, not a port of navigation, perception or the production mission.
+- **Measures:** reach car, select the correct simulated bag, complete by 300 s, estimated contact timesteps/clearance, following distance/search entries, and commands still below the measured deadband. A candidate with contacts, no repeatable improvement or incomplete runs is not ready. Compare measurements within each profile, never ideal versus measured as an algorithm speedup. Concurrent wall-time is diagnostic only, not a latency benchmark or resource-sizing claim.
+- **Photos and maps:** trajectories and score/CSV are reproducible from simulator state. The camera frame is synthetic projection evidence, not a live photo or classifier assessment. To assess real tracking, later replay approved images held out by capture session and test actual F1 lock/contacts. Verify F2 selection and F3 visible autonomous lift on hardware only after approval. Do not count a 2D pick flag as physical grasp.
+- **Next comparisons:** if these policies fail contact/progress checks, test a heading- and delay-aware pulse/hysteresis policy on held-out seeds before considering a larger port. Separately compare local vs asynchronous inference with injected latency/loss and stale-result rejection, and scripted vs trained grasp in MuJoCo. Neither is ranked by this matrix.

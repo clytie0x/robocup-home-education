@@ -1,0 +1,56 @@
+name: HMC online experiment
+
+on:
+  push:
+    branches: [experiment/hmc-online-lab]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hmc-online-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: C++ build and seeded online comparison
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the existing simulator in an isolated environment
+        run: |
+          python -m venv "$RUNNER_TEMP/hmc-venv"
+          "$RUNNER_TEMP/hmc-venv/bin/python" -m pip install -e "./hmc[dev,plot]"
+      - name: Build and package the native module without a robot
+        run: |
+          cmake -S experiments/hmc_online_lab/cpp -B "$RUNNER_TEMP/hmc-build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/hmc-build" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/hmc-build" --output-on-failure
+          cmake --install "$RUNNER_TEMP/hmc-build" --prefix "$RUNNER_TEMP/artifacts/package"
+      - name: Record versions and evaluate paired maps
+        run: |
+          git rev-parse HEAD > "$RUNNER_TEMP/artifacts/git-commit.txt"
+          g++ --version > "$RUNNER_TEMP/artifacts/compiler.txt"
+          "$RUNNER_TEMP/hmc-venv/bin/python" -m pip freeze > "$RUNNER_TEMP/artifacts/python-requirements.txt"
+          "$RUNNER_TEMP/hmc-venv/bin/python" experiments/hmc_online_lab/benchmark.py \
+            --library "$RUNNER_TEMP/hmc-build/libhmc_turn_policy.so" \
+            --out "$RUNNER_TEMP/artifacts/matrix" --workers 2 --extended
+      - name: Render synthetic camera diagnostic
+        if: "!cancelled()"
+        run: |
+          "$RUNNER_TEMP/hmc-venv/bin/python" -m pytest -q experiments/hmc_online_lab/test_camera_capture.py
+          "$RUNNER_TEMP/hmc-venv/bin/python" experiments/hmc_online_lab/capture_camera.py \
+            --out "$RUNNER_TEMP/artifacts/camera"
+      - name: Upload package, maps, results and camera diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hmc-online-lab-${{ github.sha }}
+          path: ${{ runner.temp }}/artifacts/
+          if-no-files-found: error
