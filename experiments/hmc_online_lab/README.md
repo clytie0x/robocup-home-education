@@ -63,3 +63,15 @@ The [first full Actions artifact](https://github.com/clytie0x/robocup-home-educa
 All six ideal controls completed without contact. Both turn candidates fail the stress clearance and duration gates; neither should be adopted. In the Actions runner, batched p50 per turn call was 194 ns for Python versus 864 ns through the C++ ctypes boundary. The timing includes call overhead and does not compare complete native or robot workloads. Do not port just this tiny hot call for speed.
 
 In a separate headless MuJoCo server comparison (scripted, one action attempt per episode, seed 43), the pick succeeded in 12/12 nominal, 9/12 randomized and 1/12 hard episodes. Counts are simulated and do not establish field grasp success.
+
+## Qualification and feasibility screen
+
+Run `distance_bounds.py` unchanged against the shipped maps to determine where controller tuning can be meaningful at the measured 0.12 m/s cap. The robot can travel at most 36 m in 300 s. The screen deducts the existing scoring radii and considers the minimum distance for genuinely visiting the car or picking the target bag and then returning. The maximum of these bounds is optimistic: straight lines, no obstacles, no waits, no delays, no manipulation time. It is not a planned route or a claim about the real competition layout. Full score is physically out of reach in the modeled Eindhoven and German Open layouts at this cap, as well as the red-bag Portugal case. The easier maps are not guaranteed to be possible in practice.
+
+```sh
+.venv-hmc-lab/bin/python experiments/hmc_online_lab/distance_bounds.py
+.venv-hmc-lab/bin/python experiments/hmc_online_lab/delay_probe.py \
+  --out /tmp/hmc-delay --stress-seeds 101 113
+```
+
+The second command compares queue-aware turn prediction, that plus delay-aware braking, and those plus 5 cm of extra stopping margin. The scorer, 300 s duration gate, wheel model and speed cap are not changed. The extra policy is simulation-only. Qualification requires 1115 points, a completed mission within 300 s, and zero contact. Contact is sampled at simulation ticks; no field conclusion can be drawn.

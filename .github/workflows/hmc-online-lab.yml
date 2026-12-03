@@ -77,3 +77,27 @@ jobs:
           name: hmc-pulse-${{ github.sha }}
           path: ${{ runner.temp }}/pulse/
           if-no-files-found: error
+
+  delay-qualification:
+    name: Delay-aware controller trials (simulation only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MPLBACKEND: Agg
+      PYTHONPATH: hmc/src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify distance bound and evaluate new seeds
+        run: |
+          python -m pip install -e "./hmc[dev,plot]"
+          python -m pytest -q experiments/hmc_online_lab/test_distance_bounds.py
+          python experiments/hmc_online_lab/delay_probe.py --out "$RUNNER_TEMP/hmc-delay" --stress-seeds 101 113 --workers 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hmc-delay-${{ github.sha }}
+          path: ${{ runner.temp }}/hmc-delay/
+          if-no-files-found: error
