@@ -14,6 +14,7 @@
 - Treat a Git checkout, deployed version and running process as separate things. Never infer what is on the robot from GitHub alone.
 - The repo is public. Do not commit credentials, addresses or identities of internal machines, raw field recordings, unpublished logs or model weights. Use approved sanitized fixtures. Never expose or transfer sensitive recordings to a bot or service without permission.
 - Keep repository documentation in English. If behavior or a cross-component interface changes, update its spec and test both ends. Do not silently relax tests to pass.
+- Follow the [regression, API and release gates](docs/architecture/merge-gates.md). Do not merge unfinished behavior or skip incident regressions.
 - Report the commit, target, tests actually run and what was not verified. For performance claims, report baseline vs candidate using identical inputs and metrics. For handoff, give the next action and blockers.
 
 For chat-only tools or agents that do not load project files automatically, explicitly provide this file, the migration plan and the instructions for the assigned folder. Do not paste secrets or live logs.
