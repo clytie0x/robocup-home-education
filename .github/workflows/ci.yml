@@ -58,7 +58,7 @@ jobs:
         working-directory: base/pi
         run: >-
           python ../../.github/run_incident_tests.py
-          tests/test_run_follow.py::Logged::test_a_stalled_planner_never_sends_its_stale_command
+          tests/test_run_follow.py::Loop::test_a_stalled_planner_never_sends_its_stale_command
       - name: Field evidence, deploy version and API contract regressions
         working-directory: base/pi
         run: >-
