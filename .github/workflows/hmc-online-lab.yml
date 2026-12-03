@@ -54,3 +54,26 @@ jobs:
           name: hmc-online-lab-${{ github.sha }}
           path: ${{ runner.temp }}/artifacts/
           if-no-files-found: error
+
+  pulse:
+    name: Pulse candidate on measured and stress maps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run both pulse profiles
+        run: |
+          python -m pip install -e "./hmc[plot]"
+          python experiments/hmc_online_lab/pulse_probe.py --out "$RUNNER_TEMP/pulse/measured"
+          python experiments/hmc_online_lab/pulse_probe.py --stress --out "$RUNNER_TEMP/pulse/stress"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hmc-pulse-${{ github.sha }}
+          path: ${{ runner.temp }}/pulse/
+          if-no-files-found: error
