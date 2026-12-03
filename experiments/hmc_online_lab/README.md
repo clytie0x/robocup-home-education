@@ -48,3 +48,18 @@ This is a fourth candidate in Python only. In the fixed-tick 2D simulator, it ac
 ```
 
 Initial measured profile (six maps): 4/6 reached the car, no simulated contact, 0/6 completed within the time cap. By comparison, immediately flooring each small turn reached 4/6, made contact in one trial and also completed 0/6. Do not choose either on that small comparison alone.
+
+## Verified online results
+
+The [first full Actions artifact](https://github.com/clytie0x/robocup-home-education/actions/runs/47059349707) contains 66 trials (including six C++/Python parity pairs), maps, the library package, and four synthetic camera frames. The pulse probe adds 18 measured/stress cases on the evaluation server.
+
+| Candidate | Measured: reached / contacts / done (6 trials) | Stress: reached / contacts / done (12 trials) |
+| --- | --- | --- |
+| Legacy | 0 / 0 / 0 | 0 / 0 / 0 |
+| Suppress | 0 / 0 / 0 | 0 / 0 / 0 |
+| Floor to minimum | 4 / 1 / 0 | 7 / 6 / 0 |
+| Intermittent pulse (Python only) | 4 / 0 / 0 | 7 / 6 / 0 |
+
+All six ideal controls completed without contact. Both turn candidates fail the stress clearance and duration gates; neither should be adopted. In the Actions runner, batched p50 per turn call was 194 ns for Python versus 864 ns through the C++ ctypes boundary. The timing includes call overhead and does not compare complete native or robot workloads. Do not port just this tiny hot call for speed.
+
+In a separate headless MuJoCo server comparison (scripted, one action attempt per episode, seed 43), the pick succeeded in 12/12 nominal, 9/12 randomized and 1/12 hard episodes. Counts are simulated and do not establish field grasp success.
