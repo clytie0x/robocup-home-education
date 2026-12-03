@@ -123,3 +123,27 @@ jobs:
           name: hmc-follow-${{ github.sha }}
           path: ${{ runner.temp }}/hmc-follow/
           if-no-files-found: error
+
+  clock-comparison:
+    name: 300 s rules vs extended mission diagnostic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Replay matched scenarios with and without the contest cutoff
+        run: |
+          python -m pip install -e "./hmc[plot]"
+          mkdir -p "$RUNNER_TEMP/hmc-clock"
+          git rev-parse HEAD > "$RUNNER_TEMP/hmc-clock/git-commit.txt"
+          python experiments/hmc_online_lab/clock_comparison.py --out "$RUNNER_TEMP/hmc-clock" --workers 4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hmc-clock-${{ github.sha }}
+          path: ${{ runner.temp }}/hmc-clock/
+          if-no-files-found: error

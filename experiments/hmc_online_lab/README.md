@@ -93,3 +93,20 @@ The follow-gap sensitivity sweep added 18 trials on default and Bordeaux, includ
 ```sh
 .venv-hmc-lab/bin/python experiments/hmc_online_lab/follow_tuning.py --out /tmp/hmc-follow
 ```
+
+## Paired mission clock diagnostic
+
+```sh
+PYTHONPATH=hmc/src MPLBACKEND=Agg python experiments/hmc_online_lab/clock_comparison.py \
+  --out /tmp/hmc-clock --workers 4
+```
+
+Replays identical maps, seeds, targets, controllers, simulated sensors and referee. The
+official-time run uses the simulator's existing 300 s limit. The diagnostic run
+removes that competition cutoff; it stops at completion or at a separately labeled
+1,200 s guard. A guard stop is not a completed mission, and scores earned after
+5 minutes are not valid competition scores. No speeds, score rules or runtime
+settings are changed. The runner checks recorded pre-deadline parity, requires the
+ideal controls to pass and writes scores, missing rows, contact counts and stage
+times for each case. The limited 2D referee and virtual bag pickup are not a
+physical end-to-end validation.
