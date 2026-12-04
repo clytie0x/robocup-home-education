@@ -958,9 +958,15 @@ class HmcFlow:
                                cmds=[{"action": "go_back", "params": {}}])
         if self.state == "DROPPING" and name == "drop_done":
             self.carrying = False
+            if self.pending:
+                return self._finish(now, self.pending, self.pending_detail or "drop_done")
             return self._finish(now, "SUCCESS", "drop_done", say="Here is your bag.")
         if self.state == "DROPPING" and name == "drop_failed":
             mapped = "NOT_HOLDING" if code in ("NOT_HOLDING", "NOTHOLDING") else "DROP_FAILED"
+            if mapped == "NOT_HOLDING":
+                self.carrying = False
+            if self.pending:
+                return self._finish(now, self.pending, self.pending_detail or detail or code)
             return self._finish(now, mapped, detail or code)
         if name == "arm_empty":
             self.carrying = False

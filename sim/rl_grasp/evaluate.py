@@ -36,15 +36,17 @@ def run(policy, episodes, seed, nominal, max_tries, hard=False):
     for index in range(episodes):
         obs, _info = env.reset(seed + index)
         result = None
+        collided = False
         for try_index in range(max_tries):
             action = choose(obs, try_index)
             obs, _reward, done, result = env.step(action)
+            collided = collided or result["collision"]
             if done:
                 break
         if result["success"]:
             successes += 1
             times.append(result["time_s"])
-        if result["collision"]:
+        if collided:
             collisions += 1
     return format_report(name, episodes, successes, times, collisions)
 

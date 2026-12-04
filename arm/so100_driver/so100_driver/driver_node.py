@@ -129,6 +129,7 @@ class Driver(Node):
                      cancel_callback=lambda _: CancelResponse.ACCEPT, callback_group=cb)
         self.add_on_set_parameters_callback(self.on_params)
         self.last_tick = time.monotonic()
+        self.last_read = self.last_tick
         self.create_timer(1.0 / self.rate, self.tick)
         self.create_timer(1.0, self.slow_tick)
         lims = ", ".join(f"{n} {math.degrees(self.motion.limits(n)[0]):.0f}..{math.degrees(self.motion.limits(n)[1]):.0f}deg"
@@ -144,6 +145,7 @@ class Driver(Node):
             try:
                 self.present = ids_to_names(self.arm.read_positions())
                 self.read_errors = 0
+                self.last_read = now
             except Exception as exc:  # noqa: BLE001 - one lost packet must not kill the arm
                 self.read_errors += 1
                 if self.read_errors == 10:
@@ -325,8 +327,25 @@ class Driver(Node):
     # ---------------------------------------------------------- arm action
     def accept_traj(self, goal):
         names = list(goal.trajectory.joint_names)
-        if not names or any(n not in JOINTS for n in names):
-            self.get_logger().error(f"rejecting trajectory for joints {names}")
+        try:
+            valid = bool(names) and len(set(names)) == len(names) and all(n in JOINTS for n in names)
+            points = goal.trajectory.points
+            valid = valid and bool(points)
+            previous = -1.0
+            for point in points:
+                sec, nanos = point.time_from_start.sec, point.time_from_start.nanosec
+                stamp = sec + nanos * 1e-9
+                valid = valid and math.isfinite(stamp) and sec >= 0 and 0 <= nanos < 1_000_000_000
+                valid = valid and stamp > previous and len(point.positions) == len(names)
+                for field in ("positions", "velocities", "accelerations", "effort"):
+                    values = getattr(point, field, [])
+                    valid = valid and (not values or len(values) == len(names))
+                    valid = valid and all(math.isfinite(value) for value in values)
+                previous = stamp
+        except (AttributeError, TypeError, ValueError):
+            valid = False
+        if not valid:
+            self.get_logger().error(f"rejecting malformed trajectory for joints {names}")
             return GoalResponse.REJECT
         return GoalResponse.ACCEPT
 
@@ -411,6 +430,9 @@ class Driver(Node):
     def exec_grip(self, handle):
         target = handle.request.command.position
         result = GripperCommand.Result()
+        if not math.isfinite(target):
+            handle.abort()
+            return result
         try:
             with self.lock:
                 opening = allowed_while_hot(target, self.calib.to_rad("gripper", self.present["gripper"]))
@@ -421,7 +443,8 @@ class Driver(Node):
             return result
         with self.lock:
             self.motion.set_target("gripper", target)
-            self.grip = {"since": time.monotonic(), "last": self.present["gripper"], "stalled": False}
+            grip = {"since": time.monotonic(), "last": self.present["gripper"], "stalled": False}
+            self.grip = grip
         start = time.monotonic()
         while rclpy.ok():
             time.sleep(0.02)
@@ -429,10 +452,17 @@ class Driver(Node):
                 pos = self.calib.to_rad("gripper", self.present["gripper"])
                 err = abs(self.present["gripper"] - self.motion.target["gripper"]) / (4096 / (2 * math.pi))
                 g = self.grip
+                if g is not grip:
+                    handle.abort()
+                    return result
                 if handle.is_cancel_requested:
+                    self.motion.goal["gripper"] = float(self.present["gripper"])
+                    self.motion.target["gripper"] = self.motion.goal["gripper"]
+                    self.grip = None
                     handle.canceled()
                     return result
-                if g is None:
+                if self.fault or time.monotonic() - self.last_read > 0.5:
+                    # Preserve the squeeze/hold, but never claim a grasp from stale feedback.
                     handle.abort()
                     return result
                 result.position = pos

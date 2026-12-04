@@ -202,6 +202,41 @@ def test_happy_path_stores_the_car_and_returns(tmp_path):
     assert "Here is your bag." in spoken
 
 
+@pytest.mark.parametrize(("event", "carrying"), [
+    ("drop_done", False),
+    ("drop_failed|FAILED|gripper jammed", True),
+    ("drop_failed|NOT_HOLDING|empty gripper", False),
+])
+def test_drop_result_preserves_a_time_limit_failure(tmp_path, event, carrying):
+    flow = begin(tmp_path)
+    follow(flow)
+    to_car(flow)
+    to_point(flow)
+    to_pick(flow)
+    flow.on_event("grab_success", 7.0)
+    flow.on_event("at_start", 295.0)
+    assert flow.state == "DROPPING" and flow.carrying
+    flow.on_tick(300.0)
+    assert flow.pending == "TIME_LIMIT"
+    flow.on_event(event, 305.0)
+    assert (flow.state, flow.outcome, flow.reason["code"]) == ("ABORTED", "ABORTED", "TIME_LIMIT")
+    assert flow.carrying is carrying
+    assert not flow.running
+    assert [row["code"] for row in flow.events if row["event"] == "outcome"] == ["TIME_LIMIT"]
+
+
+def test_drop_failure_without_a_held_bag_clears_carrying(tmp_path):
+    flow = begin(tmp_path)
+    follow(flow)
+    to_car(flow)
+    to_point(flow)
+    to_pick(flow)
+    flow.on_event("grab_success", 7.0)
+    flow.on_event("at_start", 8.0)
+    flow.on_event("drop_failed|NOT_HOLDING|empty gripper", 9.0)
+    assert (flow.state, flow.reason["code"], flow.carrying) == ("FAILED", "NOT_HOLDING", False)
+
+
 def test_confirm_no_keeps_following_and_right_is_a_backup(tmp_path):
     flow = begin(tmp_path, "confirm")
     follow(flow)

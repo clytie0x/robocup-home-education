@@ -62,11 +62,12 @@ class GraspEnv:
         return self._obs_from(self._cached), {"kind": self.kind}
 
     def step(self, action):
+        started = float(self.data.time)
         result = run_try(self.model, self.data, self.kin, self._cached, action, self._clock)
         self.tries += 1
         done = bool(result["success"] or self.tries >= self.max_tries)
         reward = outcome_reward(
-            result["success"], result["collision"], result["dropped"], result["time_s"],
+            result["success"], result["collision"], result["dropped"], self.data.time - started,
         )
         result["reward"] = reward
         self._cached = self.reading()

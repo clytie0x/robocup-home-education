@@ -888,6 +888,33 @@ class BagTests(unittest.TestCase):
         self.assertEqual(sent(logic.on_command({"action": "find_bag", "params": {"again": True}}, 2.1)), ["bag_again"])
         self.assertEqual(logic.intent, "waiting")  # no intent of its own
 
+    def test_spoken_side_fallback_reaches_the_pi_as_a_side_selection(self):
+        from hmc_flow import HmcFlow
+
+        for side in ("left", "right"):
+            with self.subTest(side=side):
+                flow = HmcFlow()
+                flow.start(0)
+                flow.on_event("base_link_ok", 0.1)
+                flow.on_heard("follow me", 1)
+                flow.on_heard("this is the car", 2)
+                flow.on_heard(side, 3)
+                out = flow.on_event("bag_failed|NOT_POINTED|no pointing", 4)
+                commands = [v for k, v in out if k == "cmd"]
+                logic = self.waiting()
+                pi_commands = [cmd for command in commands for cmd in sent(logic.on_command(command, 4))]
+                self.assertEqual(pi_commands, ["bag_" + side])
+
+    def test_side_selection_without_retry_and_its_refusal_are_reported(self):
+        for side in ("left", "right"):
+            with self.subTest(side=side):
+                logic = self.waiting()
+                out = logic.on_command({"action": "find_bag", "params": {"side": side}}, 2)
+                self.assertEqual(sent(out), ["bag_" + side])
+                refusal = {"error": "only while waiting", "refused": "bag_" + side}
+                self.assertEqual(events(logic.on_status(refusal, 3)), ["bag_failed|REFUSED|only while waiting"])
+                self.assertEqual(events(logic.on_status(refusal, 4)), [])
+
     def test_chosen_then_reached_once_each(self):
         logic = self.waiting()
         logic.on_command({"action": "find_bag", "params": {}}, 2.0)

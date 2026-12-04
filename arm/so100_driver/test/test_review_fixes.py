@@ -114,6 +114,7 @@ class ActionEndsAreChecked(unittest.TestCase):
               "GripperCommand": NS(Goal=lambda: NS(command=NS(position=0.0, max_effort=0.0)))}
         t = methods_of("pick_place_node.py", "PickPlace", {"run_action", "gripper"}, ns)()
         t.preempt, t.cancel_requested, t.grip_max, t.grip = False, False, 1.0, None
+        t.lock = threading.Lock()
         t.wait = lambda future, timeout: future
         return t
 

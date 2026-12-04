@@ -45,7 +45,7 @@ def fit_plane(pts, iters=300, tol=0.008, seed=0, up=None, max_tilt=70.0, max_ran
         raise ValueError("no table-like plane below the camera")
     q = pts[best]
     centre = q.mean(axis=0)
-    n = np.linalg.svd(q - centre)[2][2]          # least-squares refit on the inliers
+    n = np.linalg.svd(q - centre, full_matrices=False)[2][2]  # least-squares refit on the inliers
     d = -n @ centre
     if d < 0:
         n, d = -n, -d
