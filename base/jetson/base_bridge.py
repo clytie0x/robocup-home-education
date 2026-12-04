@@ -96,7 +96,7 @@ RESEND_S = 1.0  # a restoring command is sent at most once a second (statuses co
 ACTION_TO_CMD = {"follow_me": "follow", "go_back": "return", "wait": "wait", "resume": "resume", "end": "stop"}
 MOVING = ("FOLLOW", "RETURN")
 HALTABLE = MOVING + ("BAG",)  # phases a flow stop (or a hold request) halts with wait; BAG restores nothing
-BAG_CMDS = ("bag", "bag_again")
+BAG_CMDS = ("bag", "bag_again", "bag_left", "bag_right")
 
 
 class BridgeLogic:
@@ -215,9 +215,13 @@ class BridgeLogic:
         return [("send", {"cmd": cmd}), ("log", "%s -> %s" % (command.get("action"), cmd))]
 
     def _find_bag(self, command):
-        """find_bag -> bag or bag_again as it is: no intent, never restored (a lost one: the flow times out)."""
+        """A spoken side takes priority over a retry. No intent to restore after disconnection."""
         params = command.get("params") or {}
-        cmd = "bag_again" if params.get("again") else "bag"
+        side = params.get("side")
+        if side in ("left", "right"):
+            cmd = "bag_" + side
+        else:
+            cmd = "bag_again" if params.get("again") else "bag"
         if not self.connected:
             return [("event", "bag_failed|NO_LINK|the link to the base is down"),
                     ("log", "link down, %s not sent" % cmd)]

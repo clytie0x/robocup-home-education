@@ -74,7 +74,7 @@ FEW_SHOT = [
 # Fast path: safety-critical / must-not-miss commands are matched by keyword and executed
 # immediately, without waiting for (or trusting) the LLM.
 NEGATION = re.compile(r"\b(don'?t|do not|never|not|no)\b", re.I)
-from voice_assistant.rules import STOP_ALIKE, FUZZY_REPLY, fuzzy_command   # shared with the rule brain
+from voice_assistant.rules import FUZZY_REPLY, clause_stops, fuzzy_command   # shared with the rule brain
 from voice_assistant.input_safety import llm_fields
 
 FAST_RULES = [
@@ -143,6 +143,8 @@ class LlmNode(Node):
         self.history: list = []
         self.robot_state = ""
         self.jobs: queue.Queue = queue.Queue(maxsize=1)
+        self.lock = threading.Lock()
+        self.generation = 0
 
         # Only reports WHAT the user wants; flow_node decides what the robot says and does.
         self.pub_intent = self.create_publisher(String, "/robot/intent", 10)
@@ -161,12 +163,13 @@ class LlmNode(Node):
         self.robot_state = msg.data
 
     def _fast_match(self, text: str):
-        if not self.fast_commands or NEGATION.search(text):
+        if not self.fast_commands:
             return None
         parts = [q.strip() for q in re.split(r"[.!?,]+", text.lower()) if q.strip()]
-        if "stop" in self.actions and parts and all(
-                STOP_ALIKE.match(" ".join(re.sub(r"[^a-z' -]", " ", q).split())) for q in parts):
+        if "stop" in self.actions and any(clause_stops(part) for part in parts):
             return "stop", "Stopping."
+        if NEGATION.search(text):
+            return None
         for action, rx, reply in FAST_RULES:
             if action in self.actions and rx.search(text):
                 return action, reply
@@ -180,42 +183,47 @@ class LlmNode(Node):
         if not text:
             return
         hit = self._fast_match(text)
-        if hit:
-            action, reply = hit
-            try:                      # a fast command cancels a sentence still waiting for the LLM
-                self.jobs.get_nowait()
-            except queue.Empty:
-                pass
-            self.get_logger().info(f'[fast] action={action} for "{text}"')
-            self._intent(action, {}, reply, text, "fast")
-            self._remember(text, {"reply": reply, "action": action, "params": {}})
-            return
-        try:
-            self.jobs.put_nowait(text)
-        except queue.Full:   # still thinking about the previous sentence -> keep only the newest
+        with self.lock:
+            if hit:
+                action, reply = hit
+                self.generation += 1  # invalidate queued work and the HTTP request already in flight
+                try:
+                    self.jobs.get_nowait()
+                except queue.Empty:
+                    pass
+                self.get_logger().info(f'[fast] action={action} for "{text}"')
+                self._intent(action, {}, reply, text, "fast")
+                self._remember(text, {"reply": reply, "action": action, "params": {}})
+                return
             try:
-                self.jobs.get_nowait()
-            except queue.Empty:
-                pass
-            self.jobs.put_nowait(text)
+                self.jobs.put_nowait((self.generation, text))
+            except queue.Full:   # still thinking about the previous sentence -> keep only the newest
+                try:
+                    self.jobs.get_nowait()
+                except queue.Empty:
+                    pass
+                self.jobs.put_nowait((self.generation, text))
 
     def _worker(self):
         while rclpy.ok():
             try:
-                text = self.jobs.get(timeout=0.5)
+                generation, text = self.jobs.get(timeout=0.5)
             except queue.Empty:
                 continue
             try:
-                self._handle(text)
+                self._handle(text, generation)
             except Exception as e:  # noqa: BLE001  a bad reply must not kill this thread
                 self.get_logger().error(f"LLM handle failed: {e}")
 
-    def _handle(self, text: str):
+    def _handle(self, text: str, generation: int):
         sys_msg = self.system_prompt + f"\nAllowed actions: {', '.join(self.actions)}."
         if self.robot_state:
             sys_msg += f"\nCurrent robot state: {self.robot_state}"
-        messages = [{"role": "system", "content": sys_msg}] + self.few_shot + self.history + \
-                   [{"role": "user", "content": text}]
+        with self.lock:
+            if generation != self.generation:
+                return
+            messages = [{"role": "system", "content": sys_msg}] + self.few_shot + self.history + \
+                       [{"role": "user", "content": text}]
 
         body = {
             "messages": messages,
@@ -232,12 +240,16 @@ class LlmNode(Node):
             out = json.loads(content)
         except Exception as e:
             self.get_logger().error(f"LLM request/parse failed: {e}")
-            self._intent("none", {}, "Sorry, I didn't catch that.", text, "llm")
+            with self.lock:
+                if generation == self.generation:
+                    self._intent("none", {}, "Sorry, I didn't catch that.", text, "llm")
             return
         fields = llm_fields(out, self.actions)
         if fields is None:
             self.get_logger().error(f"LLM reply was not an object: {out!r}")
-            self._intent("none", {}, "Sorry, I didn't catch that.", text, "llm")
+            with self.lock:
+                if generation == self.generation:
+                    self._intent("none", {}, "Sorry, I didn't catch that.", text, "llm")
             return
         reply, action, params = fields
         out = {"reply": reply, "action": action, "params": params}
@@ -248,9 +260,12 @@ class LlmNode(Node):
             out = {"reply": reply, "action": action, "params": params}
         self.get_logger().info(f'({time.time() - t0:.2f}s) action={action} params={params} reply="{reply}"')
 
-        self.pub_raw.publish(String(data=json.dumps(out)))
-        self._intent(action, params, reply, text, "llm")
-        self._remember(text, out)
+        with self.lock:
+            if generation != self.generation:
+                return
+            self.pub_raw.publish(String(data=json.dumps(out)))
+            self._intent(action, params, reply, text, "llm")
+            self._remember(text, out)
 
     def _remember(self, text: str, out: dict):
         self.history += [{"role": "user", "content": text},

@@ -943,7 +943,13 @@ class Return(Logged):
         self.assertEqual(self.speech()[-2:], [hri.RETURN_TEXT, hri.ARRIVED_TEXT])
         used = [r for r in back if r["keyframe"] and r["keyframe"]["used"]]
         self.assertGreater(len(used), 10)
-        self.assertTrue(all(r["stop"] is None for r in out + back))  # never near enough to anything to stop
+        # At this accelerated test speed, the full cycle + braking envelope can pause near a pillar.
+        # It must still finish the route, and every such pause must send a real stop to both wheels.
+        self.assertTrue(all(r["stop"] in (None, "obstacle") for r in out + back))
+        for record in out + back:
+            if record["stop"] == "obstacle":
+                self.assertEqual((record["v"], record["w"]), (0.0, 0.0))
+                self.assertTrue(record["stop_cause"]["blocking"])
         self.assertTrue(all(r["v"] >= 0.0 for r in out + back))  # never backward
         # 1488 simulated cycles; their clock is the test's, so a slow CPU changes nothing above, only the
         # wall time (about 25 s on a PC, 160 s on the Pi). A hang guard, not a speed test.

@@ -608,16 +608,34 @@ class PickPlace(Node):
             raise Failed(f"{what}: ให้ทางงานใหม่", "STOPPED")
         if self.cancel_requested:
             raise Failed(f"{what}: ถูกสั่งหยุดแล้ว ไม่ส่งคำสั่งใหม่", "STOPPED")
-        handle = self.wait(client.send_goal_async(goal), 5.0)
-        if handle is None or not handle.accepted:
+        pending = client.send_goal_async(goal)
+        handle = self.wait(pending, 5.0)
+        if handle is None:
+            # Acceptance can arrive after this task has ended and a new task has started.
+            def cancel_late(future):
+                try:
+                    late = future.result()
+                    if late is not None and late.accepted:
+                        late.cancel_goal_async()
+                except Exception as exc:  # noqa: BLE001 - keep the ROS future callback alive
+                    self.get_logger().warning(f"{what}: late goal cancellation failed: {exc}")
+            pending.add_done_callback(cancel_late)
+            raise Failed(f"{what}: หมดเวลารอรับคำสั่ง", "FAILED")
+        if not handle.accepted:
             raise Failed(f"{what}: คำสั่งถูกปฏิเสธ", "FAILED")
-        self.current = handle
-        if self.preempt:                 # asked to give way while the goal was being sent
+        with self.lock:
+            self.current = handle
+            stopped = self.preempt or self.cancel_requested
+        if stopped:                     # STOP/preemption while the goal was being accepted
             handle.cancel_goal_async()
         try:
+            if stopped:
+                raise Failed(f"{what}: ถูกสั่งหยุด", "STOPPED")
             res = self.wait(handle.get_result_async(), timeout)
         finally:
-            self.current = None
+            with self.lock:
+                if self.current is handle:
+                    self.current = None
         if self.preempt:
             raise Failed(f"{what}: ให้ทางงานใหม่", "STOPPED")
         if res is None:
@@ -1482,8 +1500,15 @@ class PickPlace(Node):
         return CancelResponse.ACCEPT
 
     def stop_motion(self):
-        """Stop whatever runs: the driver freezes the arm, which makes the running step fail -> STOPPED."""
-        self.cancel_requested = True
+        """Cancel planning/execution as well as freezing the driver's current trajectory."""
+        with self.lock:
+            self.cancel_requested = True
+            handle = self.current
+        if handle is not None:
+            try:
+                handle.cancel_goal_async()
+            except Exception as exc:  # noqa: BLE001 - still send the driver's immediate stop
+                self.get_logger().warning(f"action cancellation failed: {exc}")
         if self.driver_stop.service_is_ready():
             self.driver_stop.call_async(Trigger.Request())
 

@@ -2,6 +2,11 @@
 
 Decisions for Help Me Carry slice 1. Dates and times are Asia/Bangkok.
 
+## 2026-12-04
+
+- **Preserve a pending mission failure after dropping.** A drop result used to replace TIME_LIMIT with SUCCESS or DROP_FAILED. It now keeps the pending reason, while successful release or NOT_HOLDING updates the physical carrying flag. AT-62 covers the public-input sequence with arrival at 295 s, expiry at 300 s and drop feedback at 305 s.
+- **Evidence scope.** Fresh regression, full-suite and default scenario evidence is recorded under `docs/evidence/help-me-carry-slice2/review-2026-12-04/`; historical map and robustness results remain unchanged. Windows offline checks do not validate ROS, audio, GPU models or real motion.
+
 ## 2026-11-12
 
 - **Python rewrite of the Rust attempt.** The team is still learning, so slice 1 is plain Python. It reuses the spec and the 615/1115 target from the earlier Rust PR (clytie0x/robocup-home PR #37) as a reference only. The rulebook 2025.1 stays the source of truth.

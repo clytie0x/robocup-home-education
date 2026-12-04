@@ -91,7 +91,7 @@ class Coast:
 def must_stop(points_base, v, w, p, cycle=CYCLE):
     """True when a point is in the path the body sweeps before it could stop.
 
-    Moving forward (v > 0): the strip 0 < x - FRONT < run-on distance + clearance(p), |y| < half width
+    Moving forward (v > 0): the strip 0 < x - FRONT < v * cycle + run-on distance + clearance(p), |y| < half width
     + margin. So the base always stops with clearance(p) left, also when creeping, when the run-on
     distance alone would let it get within a few centimetres.
     Turning (w != 0): the real outline swept along the run-on arc (run_on_poses) must stay
@@ -112,7 +112,7 @@ def must_stop(points_base, v, w, p, cycle=CYCLE):
         ahead = x - FRONT
         corner = (x > CORNERS) & (numpy.abs(y) < p["robot_half_width"]) & (footprint.body_gap(pts, 0.0, 0.0, 0.0) > 0)
         front = (ahead > 0) | corner  # ahead of the front edge, or in a cut corner in front
-        if numpy.any(front & (ahead < braking_distance(v, p, margin=clearance(p)))
+        if numpy.any(front & (ahead < v * cycle + braking_distance(v, p, margin=clearance(p)))
                      & (numpy.abs(y) < p["robot_half_width"] + SIDE_MARGIN)):
             return True
     return bool(w != 0 and not footprint.sweep_clear(pts, run_on_poses(v, w, p, cycle)))
@@ -150,22 +150,22 @@ def _cloud(points):
     return pts if len(pts) else None
 
 
-def _in_strip(pts, v, p):
+def _in_strip(pts, v, p, cycle=CYCLE):
     """Points in the forward braking strip (the ones that stop a straight drive)."""
     if not len(pts) or not v > 0:
         return numpy.zeros(len(pts), dtype=bool)
     x, y = pts[:, 0], pts[:, 1]
     ahead = x - FRONT
-    return ((ahead > 0) & (ahead < braking_distance(v, p, margin=clearance(p)))
+    return ((ahead > 0) & (ahead < v * cycle + braking_distance(v, p, margin=clearance(p)))
             & (numpy.abs(y) < p["robot_half_width"] + SIDE_MARGIN))
 
 
-def _pick(sensor, pts, v, p):
+def _pick(sensor, pts, v, p, cycle=CYCLE):
     """The return most likely to be what stopped us: the nearest one in the strip, else the nearest."""
     if pts is None or not len(pts):
         return None
     chosen = pts
-    strip = _in_strip(pts, v, p)
+    strip = _in_strip(pts, v, p, cycle)
     if strip.any():
         chosen = pts[strip]
     i = int(numpy.hypot(chosen[:, 0], chosen[:, 1]).argmin())
@@ -189,7 +189,7 @@ def stop_cause(lidar_points, depth_points, v, w, p, cycle=CYCLE):
                 hits.append(_pick(sensor, behind, 0.0, p))
             continue
         if must_stop(pts, v, w, p, cycle):
-            hits.append(_pick(sensor, pts, v, p))
+            hits.append(_pick(sensor, pts, v, p, cycle))
     hits = [h for h in hits if h is not None]
     if not hits:
         return None

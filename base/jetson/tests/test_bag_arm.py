@@ -249,6 +249,89 @@ class YawTest(unittest.TestCase):
 
 
 class JobsTest(unittest.TestCase):
+    def test_stop_during_camera_settle_cancels_remaining_moves_and_pick(self):
+        for source in ("flow", "console"):
+            with self.subTest(source=source):
+                arm = ApiArm()
+                cam = true_camera()
+                jobs = bag_arm.Jobs(make(arm, cam, ProjectingDetector(arm, cam, (0.31, 0, 0.3))),
+                                    log=lambda _s: None)
+                cmds = bag_arm.ArmCommands(jobs, FakeApi(), log=lambda _s: None)
+                stopped_at = []
+
+                def settle(_seconds):
+                    stopped_at.append(len(arm.moves))
+                    if source == "flow":
+                        jobs.on_command('{"action":"stop"}')
+                    else:
+                        cmds.handle('{"cmd":"stop"}')
+
+                arm.sleep = settle
+                self.run_job(jobs, '{"action":"pick_bag","params":{"x":0.31,"y":0}}')
+                self.assertEqual(len(arm.moves), stopped_at[0])
+                self.assertEqual([n for n, _ in arm.tasks], ["home"])
+                self.assertEqual([e.split("|")[:2] for e in arm.sent], [["grab_failed", "STOPPED"]])
+                # Only an explicitly accepted new job can reset the cancellation.
+                self.run_job(jobs, '{"action":"pick_bag","params":{"x":0.31,"y":0,"top":0.3}}')
+                self.assertEqual([n for n, _ in arm.tasks], ["home", "home", "pick_bag"])
+                self.assertEqual(arm.sent[-1], "grab_success")
+
+    def test_stop_while_job_waits_to_start_prevents_home_and_place(self):
+        for action, event in (("pick_bag", "grab_failed"), ("drop_bag", "drop_failed")):
+            with self.subTest(action=action):
+                arm = ApiArm()
+                entered, release = threading.Event(), threading.Event()
+
+                def before():
+                    entered.set()
+                    release.wait(5)
+
+                jobs = bag_arm.Jobs(make(arm), before=before, log=lambda _s: None)
+                jobs.on_command(json.dumps({"action": action, "params": {"x": 0.31, "y": 0}}))
+                self.assertTrue(entered.wait(5))
+                jobs.on_command('{"action":"stop"}')
+                release.set()
+                jobs.thread.join(5)
+                self.assertFalse(jobs.thread.is_alive())
+                self.assertEqual(arm.tasks, [])
+                self.assertEqual([e.split("|")[:2] for e in arm.sent], [[event, "STOPPED"]])
+
+    def test_stop_during_camera_path_planning_prevents_trajectory_dispatch(self):
+        arm = ApiArm()
+        cam = true_camera()
+        ba = make(arm, cam, ProjectingDetector(arm, cam, (0.31, 0, 0.3)))
+        jobs = bag_arm.Jobs(ba, log=lambda _s: None)
+        timed = ba.fp.plan.timed
+
+        def plan(*args):
+            points = timed(*args)
+            jobs.on_command('{"action":"stop"}')
+            return points
+
+        with mock.patch.object(ba.fp.plan, "timed", side_effect=plan):
+            self.run_job(jobs, '{"action":"pick_bag","params":{"x":0.31,"y":0}}')
+        self.assertEqual(arm.moves, [])
+        self.assertEqual([n for n, _ in arm.tasks], ["home"])
+        self.assertEqual(arm.sent[0].split("|")[:2], ["grab_failed", "STOPPED"])
+
+    def test_stop_during_api_task_suppresses_late_success(self):
+        for action, terminal, event in (("pick_bag", "pick_bag", "grab_failed"),
+                                        ("drop_bag", "place", "drop_failed")):
+            with self.subTest(action=action):
+                arm = ApiArm()
+                jobs = bag_arm.Jobs(make(arm), log=lambda _s: None)
+                task = arm.arm_task
+
+                def finish(name, timeout, **goal):
+                    result = task(name, timeout, **goal)
+                    if name == terminal:
+                        jobs.on_command('{"action":"stop"}')
+                    return result
+
+                arm.arm_task = finish
+                self.run_job(jobs, json.dumps({"action": action, "params": {"x": 0.31, "y": 0, "top": 0.3}}))
+                self.assertEqual([e.split("|")[:2] for e in arm.sent], [[event, "STOPPED"]])
+
     def run_job(self, jobs, text):
         jobs.on_command(text)
         if jobs.thread is not None:

@@ -170,14 +170,22 @@ class BagArm:
         self.profile = profile
         self.pick_log_dir = pick_log_dir
         self.clock = clock
-        self.fp = FloorPick(kin, transport, Planner(kin), log=log)
+        self.cancelled = threading.Event()
+        if hasattr(transport, "cancelled"):
+            transport.cancelled = self.cancelled.is_set
+        self.fp = FloorPick(kin, transport, Planner(kin), log=log, check_cancelled=self.check_cancelled)
         self.camera, self.detector = camera, detector or gc.BagHandleDetector()
         self.log = log
         self.event = event or getattr(transport, "event", lambda _e: None)
         self.reading = {}          # the last API result's grasp reading (gripper_pos rad, gripper_load %)
         self.last_pick = None      # the per-pick JSON of the last pick (phases included)
 
+    def check_cancelled(self):
+        if self.cancelled.is_set():
+            raise Failure("STOPPED", "the bag job was stopped")
+
     def _ready(self):
+        self.check_cancelled()
         st = self.t.arm_state()
         if st is None:
             raise Failure("FAILED", "no /arm/state from the arm team's nodes")
@@ -190,7 +198,9 @@ class BagArm:
             raise Failure("BUSY", "someone else is moving the arm")
 
     def _task(self, name, timeout, **goal):
+        self.check_cancelled()
         res = self.t.arm_task(name, timeout, **goal)
+        self.check_cancelled()
         ok, code, msg = res[:3]
         self.reading = res[3] if len(res) > 3 else {}     # their grasp reading (pick_bag), if they send one
         self._arm_code = code or ("SUCCESS" if ok else "FAILED")
@@ -212,6 +222,7 @@ class BagArm:
         for i, q in enumerate(poses):
             self.fp._goto("look at the bag %d" % i, q, JAW_OPEN)
             self.t.sleep(0.6)
+            self.check_cancelled()
             det = self.detector.detect(self.t.snapshot())
             if det is None:
                 self.log("bag not seen from look %d" % i)
@@ -257,6 +268,7 @@ class BagArm:
         phases = pick_log.PhaseLog(self.clock)
         chosen = top  # the height we actually sent; stays the argument if we refuse before measuring
         try:
+            self.check_cancelled()
             setter = getattr(self.t, "set_speed_profile", None)
             if setter is not None:
                 setter(self.profile)
@@ -333,11 +345,20 @@ class Jobs:
     def busy(self):
         return self.thread is not None and self.thread.is_alive()
 
+    def stop(self, send=None):
+        """Latch cancellation before the driver stop; only an accepted new job can clear it."""
+        with self.lock:
+            self.arm.cancelled.set()
+            if send is not None or self.busy():
+                (send or self.arm.t.stop)()
+
     def claim(self, what):
         """The console takes the arm for `what` (None gives it back). False while a job or another command runs."""
         with self.lock:
             if what is not None and (self.busy() or self.console is not None):
                 return False
+            if what is not None:
+                self.arm.cancelled.clear()
             self.console = what
             return True
 
@@ -348,9 +369,8 @@ class Jobs:
             return
         action, p = cmd.get("action"), cmd.get("params") or {}
         if action == "stop":
-            if self.busy():
-                self.log("stop: /arm/stop")
-                self.arm.t.stop()
+            self.log("stop: /arm/stop")
+            self.stop()
             return
         if action == "look_bags":
             self.look_bags()
@@ -409,6 +429,7 @@ class Jobs:
                 return "BUSY", "the console is moving the arm (%s)" % self.console
             if self.busy():
                 return "BUSY", "another arm job is running"
+            self.arm.cancelled.clear()
             self.thread = threading.Thread(target=job, daemon=True)
             self.thread.start()
         return None
@@ -485,7 +506,7 @@ class ArmCommands:
             proc = self.bagpick
             # /arm/stop before the signal. bagpick's finally puts rest_after_s back as soon as the
             # process ends, and that thread can run before this one reaches stop if the signal goes first.
-            self.api.stop()
+            self.jobs.stop(self.api.stop)
             if proc is not None:  # the answer does not wait for the signal steps
                 threading.Thread(target=self._stop_bagpick, args=(proc,), daemon=True).start()
             return {"ok": True, "error": None}
@@ -681,7 +702,6 @@ class RosConsoleArm:
         self._get = n.create_client(GetParameters, "/so100_pick_place/get_parameters")
         self._set = n.create_client(SetParameters, "/so100_pick_place/set_parameters")
         self._state, self._state_t = None, 0.0
-        self._goal = None
         n.create_subscription(ArmState, "/arm/state", self._on_state, 10)
 
     def _on_state(self, msg):
@@ -701,17 +721,11 @@ class RosConsoleArm:
 
     def _action(self, client, goal, timeout, what):
         """(result, None) or (None, why)."""
-        if not client.wait_for_server(timeout_sec=5.0):
-            return None, "%s not available" % what
-        handle, why = self.t._wait(client.send_goal_async(goal), 5.0)
-        if handle is None or not handle.accepted:
-            return None, "%s goal not accepted (%s)" % (what, why or "rejected")
-        self._goal = handle
-        res, _ = self.t._wait(handle.get_result_async(), timeout)
-        self._goal = None
+        res, why = self.t._action(client, goal, timeout, server_timeout=5.0)
         if res is None:
-            handle.cancel_goal_async()
-            return None, "%s took longer than %.0f s" % (what, timeout)
+            return None, "%s did not complete (%s)" % (what, why)
+        if res.status != 4:  # action_msgs/GoalStatus.STATUS_SUCCEEDED
+            return None, "%s action did not succeed (status %s)" % (what, res.status)
         return res.result, None
 
     def task(self, name, timeout):
@@ -746,8 +760,6 @@ class RosConsoleArm:
         return r["ok"], ("position %.3f rad" % r["position"]) if r["ok"] else "no gripper result"
 
     def stop(self):
-        if self._goal is not None:
-            self._goal.cancel_goal_async()
         self.t.stop()
 
     def _call(self, client, req, what):

@@ -68,7 +68,7 @@ class SttNode(Node):
         # from noise / speaker echo). Empty list = keep every transcript. The Help Me Carry flow says the
         # task words as one word (ready, done, okay, back, follow, continue, resume, stop, wait, here, yes, no).
         self.declare_parameter("single_word_allow",
-                               ["stop", "halt", "freeze", "stops", "stopped", "stopping", "stab", "stob", "stup", "stap", "top", "tops", "stuff", "wait", "enough", "stay", "finish", "finished", "pause", "end", "hello", "hi", "robot", "yes", "no", "thanks", "beatbox", "yeah", "yep", "yup", "sure", "okay", "ok", "nope", "nah", "ready", "done", "back", "follow", "continue", "resume", "here"])
+                               ["stop", "halt", "freeze", "stops", "stopped", "stopping", "stab", "stob", "stup", "stap", "top", "tops", "stuff", "wait", "enough", "stay", "finish", "finished", "pause", "end", "hello", "hi", "robot", "yes", "no", "thanks", "beatbox", "yeah", "yep", "yup", "sure", "okay", "ok", "nope", "nah", "ready", "done", "back", "follow", "continue", "resume", "here", "left", "right"])
         # Vocabulary hint for whisper: biases transcription toward the Help Me Carry task words.
         self.declare_parameter("initial_prompt",
                                "Robot voice commands: follow me, this is the car, stop, wait for me, "

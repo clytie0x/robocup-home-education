@@ -13,6 +13,21 @@ Q = dict(P, decel=0.5, stop_delay=0.2, robot_half_width=0.20)
 
 
 class SafetyTest(unittest.TestCase):
+    def test_stop_cause_selects_the_point_in_the_cycle_latency_strip(self):
+        p = dict(P, decel=0.10, stop_delay=0.27, stop_clearance=0.10)
+        cause = safety.stop_cause([(0.44, 0.0), (0.10, 0.26)], None, 0.12, 0.0, p, cycle=0.4)
+        self.assertEqual((cause["x"], cause["y"], cause["blocking"]), (0.44, 0.0, True))
+
+    def test_straight_clearance_includes_travel_until_the_next_check(self):
+        # v=.12, decel=.1, delay=.27: after S# travel is .1044 m.
+        # With .10 m clearance, front=.20 and a .40 s cycle, the boundary is .4524 m.
+        p = dict(P, decel=0.10, stop_delay=0.27, stop_clearance=0.10)
+        for cycle, edge in ((0.0, 0.4044), (0.1, 0.4164), (0.4, 0.4524)):
+            with self.subTest(cycle=cycle):
+                self.assertTrue(safety.must_stop([(edge - 0.001, 0)], 0.12, 0, p, cycle=cycle))
+                self.assertFalse(safety.must_stop([(edge + 0.001, 0)], 0.12, 0, p, cycle=cycle))
+        self.assertTrue(safety.must_stop([(0.4054, 0)], 0.12, 0, p, cycle=0.4))
+
     def test_braking_distance_formula(self):
         self.assertAlmostEqual(safety.braking_distance(0.4, Q), 0.16 + 0.08 + 0.15)
 
@@ -33,7 +48,7 @@ class SafetyTest(unittest.TestCase):
 
     def test_always_leaves_the_clearance_ahead_even_when_creeping(self):
         for v in (P["max_speed"], 0.04, 0.01):  # the robot's measured decel and stop_delay
-            edge = safety.FRONT + safety.braking_distance(v, P, margin=0.0) + safety.clearance(P)
+            edge = safety.FRONT + v * safety.CYCLE + safety.braking_distance(v, P, margin=0.0) + safety.clearance(P)
             self.assertTrue(safety.must_stop([(edge - 0.01, 0.0)], v, 0.0, P), v)
             self.assertFalse(safety.must_stop([(edge + 0.01, 0.0)], v, 0.0, P), v)
 
@@ -41,7 +56,7 @@ class SafetyTest(unittest.TestCase):
         v = P["max_speed"]
         for clearance in (0.10, 0.30):
             p = dict(P, stop_clearance=clearance)
-            edge = safety.FRONT + safety.braking_distance(v, p, margin=0.0) + clearance
+            edge = safety.FRONT + v * safety.CYCLE + safety.braking_distance(v, p, margin=0.0) + clearance
             self.assertTrue(safety.must_stop([(edge - 0.01, 0.0)], v, 0.0, p), clearance)
             self.assertFalse(safety.must_stop([(edge + 0.01, 0.0)], v, 0.0, p), clearance)
         p = {k: val for k, val in P.items() if k != "stop_clearance"}

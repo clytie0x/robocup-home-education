@@ -345,7 +345,7 @@ class FloorPick:
     """
 
     def __init__(self, kin, transport, planner=None, log=print, grip_timeout=10.0, pick_log_dir=None,
-                 clock=time.monotonic, profile=speed_profile.SAFE):
+                 clock=time.monotonic, profile=speed_profile.SAFE, check_cancelled=None):
         self.k = kin
         self.t = transport
         self.plan = planner or Planner(kin)
@@ -354,6 +354,7 @@ class FloorPick:
         self.pick_log_dir = pick_log_dir
         self.clock = clock
         self.profile = profile
+        self.check_cancelled = check_cancelled or (lambda: None)
         self.moves = []          # (step, duration s) of this run
         self.last_pick = None    # the per-pick JSON of the last pick (phase timings)
 
@@ -388,6 +389,7 @@ class FloorPick:
         return q
 
     def _move(self, what, qs, start=None):
+        self.check_cancelled()
         if not qs:
             return
         self._check_state(what)
@@ -403,7 +405,9 @@ class FloorPick:
             raise Failure("BUSY", "%s: someone else is moving the arm" % what, stop=False)
         self.moves.append((what, dur))
         self.log("move: %s (%d points, %.1f s)" % (what, len(pts), dur))
+        self.check_cancelled()  # planning and state reads may have taken time after STOP
         ok, code, msg = self.t.follow(pts, dur + 5.0)
+        self.check_cancelled()
         if not ok:
             # replaced by another program's command: that program has the arm now, do not stop it
             raise Failure(code or "FAILED", "%s: %s" % (what, msg), stop=not (code == "BUSY" and "replaced" in str(msg)))
@@ -761,6 +765,9 @@ class RosArm:
         self._history = collections.deque(maxlen=200)
         self._api = {}
         self._goal = None
+        self._action_lock = threading.RLock()
+        self._stop_epoch = 0
+        self.cancelled = lambda: False  # BagArm binds its current job's cancellation latch here.
         self._goal_ended = float("-inf")  # time.monotonic() when our last trajectory goal ended
         self.node.create_subscription(ArmState, "/arm/state", self._on_state, 10)
         self.node.create_subscription(JointState, "/joint_states", self._on_joints, 10)
@@ -805,9 +812,6 @@ class RosArm:
         client = self._api.get(name)
         if client is None:
             client = self._api[name] = ActionClient(self.node, kind, "/arm/" + name)
-        if not client.wait_for_server(timeout_sec=5.0):
-            return False, "FAILED", "/arm/%s not available" % name
-
         def pose(x, y, z=0.0, yaw=None):
             ps = PoseStamped()
             ps.header.frame_id = "base"
@@ -823,16 +827,12 @@ class RosArm:
             g.thickness, g.length = float(goal.get("thickness", 0.0)), float(goal.get("length", 0.0))
         elif name == "place":
             g.target_pose = pose(*goal["target"])
-        handle, why = self._wait(client.send_goal_async(g), 5.0)
-        if handle is None or not handle.accepted:
-            return False, "FAILED", "/arm/%s goal not accepted (%s)" % (name, why or "rejected")
-        res, why = self._wait(handle.get_result_async(), timeout)
+        res, why = self._action(client, g, timeout, server_timeout=5.0)
         if res is None:
-            handle.cancel_goal_async()
-            return False, "TIMEOUT", "/arm/%s took longer than %.0f s" % (name, timeout)
+            return False, why, "/arm/%s did not complete (%s)" % (name, why)
         r = res.result
         reading = {k: float(getattr(r, k)) for k in ("gripper_pos", "gripper_load") if hasattr(r, k)}
-        return bool(r.success), r.error_code, r.message, reading
+        return bool(res.status == 4 and r.success), r.error_code, r.message, reading
 
     def arm_state(self, wait=8.0):  # a new node needs about 3.5 s to discover /arm/state (DDS), seen 2026-11-15
         end = time.monotonic() + wait
@@ -868,8 +868,6 @@ class RosArm:
         from builtin_interfaces.msg import Duration  # noqa: PLC0415
         from control_msgs.msg import JointTolerance  # noqa: PLC0415
         from trajectory_msgs.msg import JointTrajectoryPoint  # noqa: PLC0415
-        if not self._traj.wait_for_server(timeout_sec=3.0):
-            return False, "FAILED", "arm driver trajectory action not available"
         goal = self.FJT.Goal()
         goal.trajectory.joint_names = list(ARM)
         goal.path_tolerance = [JointTolerance(name=j, position=0.2) for j in ARM]   # exact path: no retime
@@ -877,15 +875,8 @@ class RosArm:
             pt = JointTrajectoryPoint(positions=[float(q[j]) for j in ARM])
             pt.time_from_start = Duration(sec=int(t), nanosec=int((t % 1) * 1e9))
             goal.trajectory.points.append(pt)
-        handle, why = self._wait(self._traj.send_goal_async(goal), 5.0)
-        if handle is None or not handle.accepted:
-            return False, "FAILED", "trajectory not accepted (%s)" % (why or "rejected")
-        self._goal = handle
-        res, why = self._wait(handle.get_result_async(), timeout, watch_busy=True)
-        self._goal = None
-        self._goal_ended = time.monotonic()
+        res, why = self._action(self._traj, goal, timeout, watch_busy=True)
         if res is None:
-            handle.cancel_goal_async()
             return False, why, {"TIMEOUT": "timed out", "BUSY": "the arm team's node became busy",
                                 "NO_STATE": "/arm/state stopped"}.get(why, why)
         r = res.result
@@ -893,27 +884,75 @@ class RosArm:
             if "replaced by another" in (r.error_string or ""):   # another program took the arm
                 return False, "BUSY", r.error_string
             return False, "FAILED", r.error_string or "error code %d" % r.error_code
+        if res.status != 4:  # action_msgs/GoalStatus.STATUS_SUCCEEDED
+            return False, "STOPPED" if res.status == 5 else "FAILED", "trajectory action did not succeed"
         return True, "", ""
 
     def grip(self, position, timeout):
-        if not self._grip.wait_for_server(timeout_sec=3.0):
-            return {"ok": False}
         goal = self.GC.Goal()
         goal.command.position = float(position)
         goal.command.max_effort = 1.0     # not read by their driver: it uses gripper_torque_limit (500)
-        handle, _ = self._wait(self._grip.send_goal_async(goal), 5.0)
-        if handle is None or not handle.accepted:
-            return {"ok": False}
-        res, _ = self._wait(handle.get_result_async(), timeout)
+        res, _ = self._action(self._grip, goal, timeout)
         if res is None:
-            handle.cancel_goal_async()
             return {"ok": False}
         r = res.result
-        return {"ok": True, "position": float(r.position), "stalled": bool(r.stalled), "reached": bool(r.reached_goal)}
+        return {"ok": bool(res.status == 4 and (r.reached_goal or r.stalled)),
+                "position": float(r.position), "stalled": bool(r.stalled), "reached": bool(r.reached_goal)}
+
+    def _action(self, client, goal, timeout, server_timeout=3.0, watch_busy=False):
+        """One action with STOP identity preserved across discovery, acceptance and result waits."""
+        with self._action_lock:
+            epoch = self._stop_epoch
+            if self.cancelled():
+                return None, "STOPPED"
+        available = client.wait_for_server(timeout_sec=server_timeout)
+        with self._action_lock:
+            if epoch != self._stop_epoch or self.cancelled():
+                return None, "STOPPED"
+            if not available:
+                return None, "FAILED"
+            pending = client.send_goal_async(goal)
+        handle, why = self._wait(pending, 5.0)
+        if handle is None:
+            def cancel_late(future):
+                try:
+                    late = future.result()
+                    if late is not None and late.accepted:
+                        late.cancel_goal_async()
+                except Exception as exc:  # noqa: BLE001 - do not kill the executor callback
+                    self.node.get_logger().warning("late arm goal cancellation failed: %s" % exc)
+            pending.add_done_callback(cancel_late)
+            return None, why or "FAILED"
+        if not handle.accepted:
+            return None, "FAILED"
+        with self._action_lock:
+            stopped = epoch != self._stop_epoch or self.cancelled()
+            if not stopped:
+                self._goal = handle
+        if stopped:
+            handle.cancel_goal_async()
+            return None, "STOPPED"
+        try:
+            result, why = self._wait(handle.get_result_async(), timeout, watch_busy=watch_busy)
+            if result is None:
+                handle.cancel_goal_async()
+                return None, why or "FAILED"
+            with self._action_lock:
+                if epoch != self._stop_epoch or self.cancelled():
+                    return None, "STOPPED"
+            return result, ""
+        finally:
+            with self._action_lock:
+                if self._goal is handle:
+                    self._goal = None
+                self._goal_ended = time.monotonic()
 
     def stop(self):
-        if self._goal is not None:
-            self._goal.cancel_goal_async()
+        with self._action_lock:
+            self._stop_epoch += 1
+            handle = self._goal
+        if handle is not None:
+            handle.cancel_goal_async()
         if self._stop.wait_for_service(timeout_sec=1.0):
             self._wait(self._stop.call_async(self.Trigger.Request()), 2.0)
 
