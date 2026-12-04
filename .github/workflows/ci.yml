@@ -95,3 +95,21 @@ jobs:
           pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Test
         run: python -m pytest -q
+
+  required:
+    name: RoboCup required CI
+    runs-on: ubuntu-latest
+    needs: [test, robot, firmware-proofs, rl-grasp]
+    if: ${{ always() }}
+    steps:
+      - name: Require every component check to succeed
+        env:
+          CHECK_TEST: ${{ needs.test.result }}
+          CHECK_ROBOT: ${{ needs.robot.result }}
+          CHECK_FIRMWARE: ${{ needs['firmware-proofs'].result }}
+          CHECK_GRASP: ${{ needs['rl-grasp'].result }}
+        run: |
+          test "$CHECK_TEST" = success
+          test "$CHECK_ROBOT" = success
+          test "$CHECK_FIRMWARE" = success
+          test "$CHECK_GRASP" = success
