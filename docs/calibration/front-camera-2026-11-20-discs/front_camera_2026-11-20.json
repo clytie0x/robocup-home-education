@@ -45,6 +45,7 @@
       "max": 1.86
     },
     "check": "all-free fit gave z 0.821, lens 0.157 m behind F: agrees with the tape",
-    "needs_code": "dist_model fisheye: front_camera.py / bag_camera.py from 77a8cc4 or later"
+    "needs_code": "dist_model fisheye: front_camera.py / bag_camera.py from 77a8cc4 or later",
+    "x_fix_note": "2026-12-04: x reverted to 0.225 (turning-centre frame, the frame of CAM_PAN 0.255). x 0.05 was a double shift; pick_bag_cam.robot_xy and Mount.to_arm already take the LiDAR pan point."
   }
 }

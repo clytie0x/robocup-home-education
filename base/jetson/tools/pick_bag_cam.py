@@ -31,12 +31,13 @@ sys.path.insert(0, HERE)
 ARM_SRC = os.path.expanduser("~/so100_ws/src/so100_driver")   # the arm team's package (bag_camera, bag_vision)
 
 import ports  # noqa: E402
+import so100_ik  # noqa: E402
 
 CAMERA_FILE = os.path.join(HERE, "front_camera.json")
 SNAP_URL = "http://127.0.0.1:%d/snap.jpg" % ports.WEBCAM
 AGENT_URL = "http://127.0.0.1:%d/arm" % ports.AGENT
 # the arm team's parameter defaults (pick_place_node.py, 2026-11-18 22:09); --pan etc. override them
-ARM_PAN = (0.012, 0.0145)  # arm pan axis from the LiDAR (bag_robot_pan; bag_arm.py Mount.pan_xy)
+ARM_PAN = tuple(float(v) for v in so100_ik.Mount().pan_xy)  # arm pan axis from the LiDAR (bag_robot_pan; bag_arm.py Mount.pan_xy)
 # the arm's pan axis in front_camera.json's frame (turning centre), the arm team's bag_front_cam_pan: measured in the
 # camera's own picture on 2026-11-24 (arm meshes at known joint angles: x 0.258 to 0.268; a bag taped 20 cm from the
 # axis: 0.246 to 0.252). It was LASER_X 0.175 + ARM_PAN[0] = 0.187, which put bags 6 to 7 cm too far.

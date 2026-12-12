@@ -1109,12 +1109,23 @@ class CameraBag:
             return None
         time.sleep(0.4)
         im = self._keep_frame("hold", self.web())
-        if self.in_view(cam, self.n.joints):
+        spot_box = None
+        if all(k in start for k in ("x0", "y0", "x1", "y1")):
+            spot_box = (float(start["x0"]), float(start["y0"]), float(start["x1"]), float(start["y1"]))
+        if self.in_view(cam, self.n.joints, spot_box):
             self.hold_why = "แขนท่าถือถุงบังภาพกล้องหน้า"
             return None
         if im is None:
             self.hold_why = "ไม่มีภาพจากกล้องหน้า"
             return None
+        if spot_box is not None and isinstance(im, np.ndarray) and im.ndim >= 2:
+            x0 = max(0, int(math.floor(spot_box[0])))
+            y0 = max(0, int(math.floor(spot_box[1])))
+            x1 = min(im.shape[1], int(math.ceil(spot_box[2])))
+            y1 = min(im.shape[0], int(math.ceil(spot_box[3])))
+            if x1 > x0 and y1 > y0 and float((bv.orange_mask(im)[y0:y1, x0:x1] > 0).mean()) > 0.05:
+                self.hold_why = "แขนท่าถือถุงบังภาพกล้องหน้า"
+                return None
         model, path = self.vision_model()
         now = bv.find_bag(im, model=model, tuned_engine=path)
         if not trusted(now):
@@ -1135,17 +1146,24 @@ class CameraBag:
             trial.setdefault("spot_floor", {})[camera] = round(float(floor), 3)
 
     # ------------------------------------------------------------------ where is the bag
-    def in_view(self, cam, q):
-        """Does the arm (its link meshes, joints q) show in the front camera's picture?"""
+    def in_view(self, cam, q, box=None, margin=15.0):
+        """Does the arm (its link meshes, joints q) show in the front camera's picture (or inside `box`)?"""
         px, py = (float(v) for v in self.p("bag_front_cam_pan"))
         pts = self.kin.link_points({j: float(q[j]) for j in ARM}, list(self.kin.meshes))
+        if box is None:
+            x0, y0, x1, y1 = 0.0, 0.0, float(cam.width), float(cam.height)
+        else:
+            x0 = max(0.0, float(box[0]) - margin)
+            y0 = max(0.0, float(box[1]) - margin)
+            x1 = min(float(cam.width), float(box[2]) + margin)
+            y1 = min(float(cam.height), float(box[3]) + margin)
         for p in pts[::5]:
             f, l = self.kin.to_user(p)
             c = np.array([f + px, l + py, p[2] - self.n.table_z])
             if (c - cam.pos) @ cam.rot[:, 2] <= 0:
                 continue
             u, v = cam.project(c)
-            if 0 <= u < cam.width and 0 <= v < cam.height:
+            if x0 <= u < x1 and y0 <= v < y1:
                 return True
         return False
 

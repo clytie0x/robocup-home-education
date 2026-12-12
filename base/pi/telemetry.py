@@ -141,10 +141,29 @@ def open_db(path=DB_PATH):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(str(path), timeout=10.0, check_same_thread=False)
+    if db.execute("PRAGMA page_count").fetchone()[0] == 0:
+        db.execute("PRAGMA auto_vacuum=INCREMENTAL")
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=NORMAL")  # WAL: a power cut loses the last commits at worst, never the file
     migrate(db)
     return db
+
+
+def vacuum_db(path=DB_PATH):
+    """Enable incremental auto_vacuum and compact `path`, returning (before_bytes, after_bytes)."""
+    path = Path(path)
+    before = path.stat().st_size if path.exists() else 0
+    db = open_db(path)
+    try:
+        db.commit()
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        db.execute("PRAGMA auto_vacuum=INCREMENTAL")
+        db.execute("VACUUM")
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        db.close()
+    after = path.stat().st_size if path.exists() else 0
+    return before, after
 
 
 # --- readers: each gives None for what it cannot read, and never raises for a missing file or tool -------------
@@ -706,6 +725,10 @@ class Recorder:
             self._open()
             with self.db:
                 self.db.execute("DELETE FROM samples WHERE ts < ?", (now - self.keep_days * 86400.0,))
+            if self.db.execute("PRAGMA auto_vacuum").fetchone()[0] == 2:
+                self.db.execute("PRAGMA incremental_vacuum(2000)").fetchall()
+                self.db.commit()
+                self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         except Exception as error:
             self._error("prune", error)
 
@@ -960,12 +983,18 @@ def main(argv=None):
     action.add_argument("--reading", type=float, metavar="PERCENT", help="the bank's display shows PERCENT")
     action.add_argument("--estimate", action="store_true", help="print the bank's estimated charge")
     action.add_argument("--fit", action="store_true", help="fit the energy model to the readings")
+    action.add_argument("--vacuum", action="store_true",
+                        help="enable incremental auto_vacuum and compact the database file")
     parser.add_argument("--since", help="unix s, a local date/time, or an age like 2h or 7d")
     parser.add_argument("--until")
     parser.add_argument("--out", default="telemetry.csv")
     args = parser.parse_args(argv)
     if args.once:
         print(once(Recorder(args.db, sources=SOURCES, logs_dir=Path(args.logs))))
+        return 0
+    if args.vacuum:
+        before, after = vacuum_db(args.db)
+        print("vacuumed %s: %d -> %d bytes" % (args.db, before, after))
         return 0
     if args.run:
         recorder = Recorder(args.db, period_s=args.period, logs_dir=Path(args.logs))

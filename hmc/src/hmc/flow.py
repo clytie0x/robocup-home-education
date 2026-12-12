@@ -38,6 +38,7 @@ LINK_GRACE_S = 4.0
 LINK_ASKS = 2  # spoken refusals while the base link is unknown or down; then the reason sticks
 AT_CAR_SAY = "Please point at the bag and say take the left bag or take the right bag."
 PAUSE_ASK_S = 20.0  # a wait on the way back never resumes by itself
+DROP_AT = (0.33, 0.0)  # matches base/jetson/so100_ik.reachable_drop() middle of 0.29..0.36 m
 
 # The spine the console shows as step i of N. LOST_SEARCH shares FOLLOWING;
 # HANDOVER shares PICKING. FAILED and ABORTED keep the step they left.
@@ -750,9 +751,10 @@ class HmcFlow:
         self.last_say = say
         return [("say", say)] + [("cmd", c) for c in cmds]
 
-    def _finish(self, now, code, detail="", say=None, cmds=None):
-        """End the run. A fault after we have left the start returns home first, except OPERATOR_STOP."""
-        if code != "OPERATOR_STOP" and self._can_return():
+    def _finish(self, now, code, detail="", say=None, cmds=None, can_return=True):
+        """End the run. A fault after we have left the start returns home first, except OPERATOR_STOP
+        or when the base process has already stopped (can_return=False)."""
+        if can_return and code != "OPERATOR_STOP" and self._can_return():
             self._set_reason(code, detail)
             self.pending = code
             self.pending_detail = detail
@@ -766,7 +768,8 @@ class HmcFlow:
         line = say or REASONS[code]["en"]
         extra = list(cmds or [])
         if state == "DONE" and self.carrying and self.use_arm and self.state != "DROPPING":
-            return self._enter("DROPPING", now, say=line, cmds=[{"action": "drop_bag", "params": {"x": 0.31, "y": 0.0}}])
+            return self._enter("DROPPING", now, say=line,
+                               cmds=[{"action": "drop_bag", "params": {"x": DROP_AT[0], "y": DROP_AT[1]}}])
         return self._enter(state, now, say=line, cmds=extra)
 
     def _can_return(self):
@@ -944,7 +947,7 @@ class HmcFlow:
         if name in ("base_run_ended", "pi_end"):
             return self._pi_end(now, code, detail)
         if name == "slow_cycle":
-            return self._finish(now, "SLOW_CYCLE", detail)
+            return self._finish(now, "SLOW_CYCLE", detail, can_return=False)
         if name == "at_start" and self.state == "RETURNING":
             return self._arrived_home(now)
         if self.state == "POINTING" and name in ("bag_reached", "bag_failed", "bag_chosen"):
@@ -1033,7 +1036,7 @@ class HmcFlow:
         if self.state in TERMINAL or not self.running or self.state == "DROPPING":  # the drop needs no base
             self._log("ignored", self.state, code=mapped, detail=self._saw_end)
             return [("log", "(base run ended in %s: expected)" % self.state)]
-        return self._finish(now, mapped, self._saw_end)
+        return self._finish(now, mapped, self._saw_end, can_return=False)
 
     def _bag(self, name, code, detail, extra, now):
         if name == "bag_chosen":
@@ -1145,7 +1148,7 @@ class HmcFlow:
             return self._finish(now, "NOT_HOLDING", "empty at the start")
         if self.use_arm and self.carrying:
             return self._enter("DROPPING", now, say="I am back at the start.",
-                               cmds=[{"action": "drop_bag", "params": {"x": 0.31, "y": 0.0}}])
+                               cmds=[{"action": "drop_bag", "params": {"x": DROP_AT[0], "y": DROP_AT[1]}}])
         if self.carrying or self.had_bag:
             return self._finish(now, "SUCCESS", "home", say="Here is your bag.")
         return self._finish(now, "SUCCESS", "home without a bag", say="I am back at the start.")

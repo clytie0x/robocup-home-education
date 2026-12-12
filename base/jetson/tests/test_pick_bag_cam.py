@@ -13,6 +13,11 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
 
 import pick_bag_cam as pbc  # noqa: E402
+import so100_ik  # noqa: E402
+
+
+def test_arm_pan_matches_so100_ik_mount():
+    assert pbc.ARM_PAN == tuple(float(v) for v in so100_ik.Mount().pan_xy)
 
 try:
     BV, BC = pbc.arm_modules()

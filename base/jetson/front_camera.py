@@ -159,12 +159,16 @@ class FrontCamera:
             u = self.cx - u if self.mirror else self.cx + u
             v = self.cy + self.fx * pc[:, 1] * s
             return np.where(good[:, None], np.column_stack([u, v]), np.nan)
-        good = z > 1e-6
-        zs = np.where(good, z, 1.0)
-        u = self.fx * pc[:, 0] / zs
-        u = self.cx - u if self.mirror else self.cx + u
-        v = self.cy + self.fx * pc[:, 1] / zs
-        return np.where(good[:, None], np.column_stack([u, v]), np.nan)
+        good = (z > 1e-6) & np.isfinite(z) & np.isfinite(pc[:, 0]) & np.isfinite(pc[:, 1])
+        out = np.full((len(pc), 2), np.nan)
+        if np.any(good):
+            g = pc[good]
+            with np.errstate(over="ignore", invalid="ignore"):
+                u = self.fx * g[:, 0] / g[:, 2]
+                v = self.cy + self.fx * g[:, 1] / g[:, 2]
+            u = self.cx - u if self.mirror else self.cx + u
+            out[good] = np.column_stack([u, v])
+        return out
 
     def _ray(self, u, v):
         if self.dist_model == "fisheye":
