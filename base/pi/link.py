@@ -4,6 +4,7 @@ Wire format both ways: 4-byte big-endian length of the header, then the UTF-8 JS
 (requests only) the JPEG bytes. The request header's "jpeg" field says how many JPEG bytes follow.
 """
 
+import contextlib
 import json
 import socket
 import struct
@@ -57,12 +58,15 @@ def bearing_deg(box, width, hfov_deg):
     return (centre_x - width / 2) / (width / 2) * hfov_deg / 2
 
 
-def _encode_jpeg(frame):
+JPEG_QUALITY = 85
+
+
+def _encode_jpeg(frame, quality=JPEG_QUALITY):
     import cv2
     import numpy as np
 
     rgb = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
-    ok, jpeg = cv2.imencode(".jpg", rgb[:, :, ::-1])  # cv2 wants BGR
+    ok, jpeg = cv2.imencode(".jpg", rgb[:, :, ::-1], [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])  # cv2 wants BGR
     if not ok:
         raise ValueError("jpeg encode failed")
     return jpeg.tobytes()
@@ -201,6 +205,8 @@ class JetsonLink:
 
     def _use(self, sock, host):
         sock.settimeout(self._reply_timeout)
+        with contextlib.suppress(OSError, AttributeError):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         old, self._sock, self.host = self._sock, sock, host
         self._connected_at = time.monotonic()
         if old is not None:

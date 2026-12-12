@@ -56,6 +56,9 @@ def _match(before, after, p, guess):
     return scanmatch.match(_near(before), _near(after), p, guess, max_points=MAX_POINTS)
 
 
+_DEFAULT_SCANMATCH = scanmatch.match
+
+
 def _relative(a, b):
     """Pose b in the frame of pose a."""
     (x0, y0, th0), (x1, y1, th1) = a, b
@@ -76,6 +79,25 @@ class MotionEstimator:
         self.t = self.odom = self.scan = self.pose = None
         self.keys = []  # (t, odometry pose, scan, pose) at each new scan, the last KEEP seconds
         self.refused = 0  # matches refused for being too far from the odometry
+        self._scan_cache = {}  # id(scan) -> [scan, near_pts, prepared_fixed_or_None]
+
+    def _scan_entry(self, scan):
+        key = id(scan)
+        entry = self._scan_cache.get(key)
+        if entry is not None and entry[0] is scan:
+            return entry
+        entry = [scan, scanmatch.points(_near(scan), self.p), None]
+        self._scan_cache[key] = entry
+        return entry
+
+    def _prepared_match(self, before, after, guess):
+        before_entry = self._scan_entry(before)
+        prepared = before_entry[2]
+        if prepared is None:
+            prepared = scanmatch.prepare_fixed(before_entry[1], max_points=MAX_POINTS)
+            before_entry[2] = prepared
+        after_pts = self._scan_entry(after)[1]
+        return scanmatch._match_icp(*prepared, after_pts, guess, iterations=60, max_points=MAX_POINTS)
 
     def update(self, t, odom_pose, scan, command=None):
         """The motion state at time t from the odometry pose and the newest scan.
@@ -101,7 +123,10 @@ class MotionEstimator:
             if key is not None:
                 guess = _relative(key[1], odom_pose)
                 try:
-                    mx, my, mth, agree = self.match(key[2], scan, self.p, guess)
+                    if self.match is _match and scanmatch.match is _DEFAULT_SCANMATCH:
+                        mx, my, mth, agree = self._prepared_match(key[2], scan, guess)
+                    else:
+                        mx, my, mth, agree = self.match(key[2], scan, self.p, guess)
                 except ValueError:
                     pass  # too few points, or no overlap: keep the odometry
                 else:
@@ -117,6 +142,9 @@ class MotionEstimator:
                             self.refused += 1
                             span = dt
             self.keys = [k for k in self.keys if k[0] > t - KEEP] + [(t, odom_pose, scan, pose)]
+            live = {id(k[2]) for k in self.keys}
+            if len(self._scan_cache) > len(live):
+                self._scan_cache = {k: v for k, v in self._scan_cache.items() if k in live}
         self.pose = pose
         self.t, self.odom = t, odom_pose
         if scan:

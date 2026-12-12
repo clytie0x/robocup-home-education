@@ -2127,5 +2127,39 @@ class BackingOverTheCable(Logged):
         self.assertEqual(base.sent[-1], (-wheels_module.REVERSE_MAX, 0.0))
 
 
+class AsyncLogAndPoseDemand(Logged):
+    def test_async_log_flushes_records_scans_and_jpegs_on_close(self):
+        async_log = run_follow.Log(self.folder / "async_run", async_write=True)
+        async_log.write({"time": 0.1, "v": 0.1})
+        async_log.save_scan_frame(0, [[0.0, 1.5]], "frame-obj", lambda f: b"jpg-%s" % f.encode())
+        async_log.write({"time": 0.2, "end": "done: test"})
+        async_log.close()
+        lines = [json.loads(line) for line in (self.folder / "async_run" / "log.jsonl").read_text().splitlines()]
+        self.assertEqual([r["time"] for r in lines], [0.1, 0.2])
+        self.assertEqual(json.loads((self.folder / "async_run" / "scan-000000.json").read_text()), [[0.0, 1.5]])
+        self.assertEqual((self.folder / "async_run" / "frame-000000.jpg").read_bytes(), b"jpg-frame-obj")
+
+    def test_pose_is_requested_only_when_dashboard_has_stream_viewers(self):
+        base = FakeBase()
+        sent_pose = []
+        fake_link = SimpleNamespace(
+            host="10.0.0.2",
+            latest=lambda: None,
+            alive=lambda now, s: False,
+            send=lambda frame, pose=False: sent_pose.append(pose),
+        )
+        state = run_follow.State(P, base, Scans(WALL_ONLY), Camera(), fake_link, self.log, clock=lambda: self.now)
+        state.follower = Pushy(state.body.robot)
+        state.dashboard = SimpleNamespace(latest=None, skeleton=None, streams=0, feed=SimpleNamespace(put=lambda *a: None))
+        for i in range(4):
+            self.cycle(state, 0.1 * i)
+        self.assertEqual(sent_pose, [False, False, False, False])
+        sent_pose.clear()
+        state.dashboard.streams = 1
+        for i in range(4, 8):
+            self.cycle(state, 0.1 * i)
+        self.assertEqual(sent_pose, [False, True, False, True])
+
+
 if __name__ == "__main__":
     unittest.main()

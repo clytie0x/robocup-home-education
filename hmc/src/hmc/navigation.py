@@ -265,8 +265,8 @@ def path_clear(path: list[Point], start: Point, start_heading: float | None,
     return None
 
 
-_NEIGHBORS = tuple((di, dj, CELL * math.hypot(di, dj)) for di in (-1, 0, 1) for dj in (-1, 0, 1) if (di, dj) != (0, 0))
-_DEFAULT_CELL = CELL
+_STEP_DIRS = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
+_STEP_DISTS = tuple(math.hypot(di, dj) for di, dj in _STEP_DIRS)
 
 
 def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
@@ -283,6 +283,7 @@ def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
     y0 = min(start[1], goal[1]) - MARGIN
     width = int((max(start[0], goal[0]) + MARGIN - x0) / CELL) + 1
     height = int((max(start[1], goal[1]) + MARGIN - y0) / CELL) + 1
+    size = width * height
     x_coords = [x0 + i * CELL for i in range(width)]
     y_coords = [y0 + j * CELL for j in range(height)]
 
@@ -292,14 +293,11 @@ def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
     def centre(c: Cell) -> Point:
         return (x0 + c[0] * CELL, y0 + c[1] * CELL)
 
-    def inside(c: Cell) -> bool:
-        return 0 <= c[0] < width and 0 <= c[1] < height
-
     # Mark blocked cells. Only look at the cells near each shape, which keeps it fast.
-    blocked: set[Cell] = set()
     if marked is not None and "cells" in marked:
-        blocked = set(marked["cells"])
+        blocked = bytearray(marked["cells"])
     else:
+        blocked = bytearray(size)
         for shape in shapes:
             bx0, by0, bx1, by1 = shape.bounds()
             i_lo = max(int(round((bx0 - inflate - x0) / CELL)), 0)
@@ -315,25 +313,31 @@ def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
                     dx2 = dx * dx
                     if dx2 >= thresh2:
                         continue
+                    base = i * height
                     for j in range(j_lo, j_hi + 1):
-                        if (i, j) in blocked:
+                        if blocked[base + j]:
                             continue
                         dy = y_coords[j] - sy
                         if dx2 + dy * dy < thresh2 and math.hypot(dx, dy) - sr < inflate:
-                            blocked.add((i, j))
+                            blocked[base + j] = 1
             else:
                 for i in range(i_lo, i_hi + 1):
                     cx = x_coords[i]
+                    base = i * height
                     for j in range(j_lo, j_hi + 1):
-                        if (i, j) not in blocked and shape.clearance((cx, y_coords[j])) < inflate:
-                            blocked.add((i, j))
+                        if not blocked[base + j] and shape.clearance((cx, y_coords[j])) < inflate:
+                            blocked[base + j] = 1
         if marked is not None:
-            marked["cells"] = set(blocked)
-    blocked.update(cell_of(p) for p in avoid)
+            marked["cells"] = bytes(blocked)
+    for p in avoid:
+        ai, aj = cell_of(p)
+        if 0 <= ai < width and 0 <= aj < height:
+            blocked[ai * height + aj] = 1
 
     # If we ended up inside the safety zone, there would be no way out. So free the cells
     # around us that are no closer to anything than we are now: we may only move away.
     start_cell = cell_of(start)
+    sx_start, sy_start = start
     here_clear = min((s.clearance(start) for s in shapes), default=math.inf)
     # Beyond that disc the way out goes on through the cells joined to it, up to ESCAPE away, until a free
     # cell: the disc alone could end inside the zones of other shapes and trap us (run 20261115-023855).
@@ -341,34 +345,53 @@ def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
         close_reach = here_clear + max(inflate, ESCAPE) + 1e-9
         close_shapes = [s for s in shapes if s.clearance(start) < close_reach]
         reach = int(inflate / CELL) + 1
-        disc = []
-        for i in range(start_cell[0] - reach, start_cell[0] + reach + 1):
-            for j in range(start_cell[1] - reach, start_cell[1] + reach + 1):
-                c = centre((i, j))
-                if distance(c, start) <= inflate and all(
-                    s.clearance(c) >= here_clear for s in close_shapes
+        out = bytearray(size)
+        todo = []
+        si, sj = start_cell
+        if 0 <= si < width and 0 <= sj < height:
+            s_idx = si * height + sj
+            out[s_idx] = 1
+            todo.append((si, sj))
+        for i in range(max(0, si - reach), min(width - 1, si + reach) + 1):
+            cx = x_coords[i]
+            base = i * height
+            for j in range(max(0, sj - reach), min(height - 1, sj + reach) + 1):
+                if math.hypot(cx - sx_start, y_coords[j] - sy_start) <= inflate and all(
+                    s.clearance((cx, y_coords[j])) >= here_clear for s in close_shapes
                 ):
-                    blocked.discard((i, j))
-                    disc.append((i, j))
-        out, todo = {start_cell, *disc}, [start_cell, *disc]
+                    idx = base + j
+                    blocked[idx] = 0
+                    if not out[idx]:
+                        out[idx] = 1
+                        todo.append((i, j))
         while todo:
-            cur = todo.pop()
+            ci, cj = todo.pop()
             for di in (-1, 0, 1):
+                ni = ci + di
+                if not (0 <= ni < width):
+                    continue
+                n_base = ni * height
+                cx = x_coords[ni]
                 for dj in (-1, 0, 1):
-                    nb = (cur[0] + di, cur[1] + dj)
-                    if nb in out or not inside(nb):
+                    nj = cj + dj
+                    if not (0 <= nj < height):
                         continue
-                    out.add(nb)
-                    c = centre(nb)
-                    if nb in blocked and distance(c, start) <= ESCAPE and all(
-                        s.clearance(c) >= here_clear for s in close_shapes
+                    n_idx = n_base + nj
+                    if out[n_idx]:
+                        continue
+                    out[n_idx] = 1
+                    cy = y_coords[nj]
+                    if blocked[n_idx] and math.hypot(cx - sx_start, cy - sy_start) <= ESCAPE and all(
+                        s.clearance((cx, cy)) >= here_clear for s in close_shapes
                     ):
-                        blocked.discard(nb)
-                        todo.append(nb)
-    blocked.discard(start_cell)  # we are already here, so we must be able to leave
+                        blocked[n_idx] = 0
+                        todo.append((ni, nj))
+    start_idx = start_cell[0] * height + start_cell[1]
+    if 0 <= start_cell[0] < width and 0 <= start_cell[1] < height:
+        blocked[start_idx] = 0  # we are already here, so we must be able to leave
     goal_cell = cell_of(goal)
-    if goal_cell in blocked:
-        gi, gj = goal_cell
+    gi, gj = goal_cell
+    if 0 <= gi < width and 0 <= gj < height and blocked[gi * height + gj]:
         gx, gy = goal
         max_r = max(gi, width - 1 - gi, gj, height - 1 - gj)
         free = []
@@ -378,17 +401,17 @@ def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
         r = 1
         while r <= limit_r:
             i0, i1 = max(0, gi - r), min(width - 1, gi + r)
-            j0, j1 = max(0, gj - r), min(height - 1, gj + r)
             ring_cells = []
             for j in (gj - r, gj + r):
                 if 0 <= j < height:
                     for i in range(i0, i1 + 1):
-                        if (i, j) not in blocked:
+                        if not blocked[i * height + j]:
                             ring_cells.append((i, j))
             for i in (gi - r, gi + r):
                 if 0 <= i < width:
+                    base = i * height
                     for j in range(max(0, gj - r + 1), min(height - 1, gj + r - 1) + 1):
-                        if (i, j) not in blocked:
+                        if not blocked[base + j]:
                             ring_cells.append((i, j))
             if ring_cells:
                 free.extend(ring_cells)
@@ -403,53 +426,59 @@ def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
             # goal. Take the one on our side, or the path end jumps around the person.
             nearest = math.hypot(x_coords[goal_cell[0]] - gx, y_coords[goal_cell[1]] - gy)
             ring = [c for c in free if math.hypot(x_coords[c[0]] - gx, y_coords[c[1]] - gy) <= nearest + CELL]
-            start_x, start_y = start
-            goal_cell = min(ring, key=lambda c: (math.hypot(x_coords[c[0]] - start_x, y_coords[c[1]] - start_y), c))
+            goal_cell = min(ring, key=lambda c: (math.hypot(x_coords[c[0]] - sx_start, y_coords[c[1]] - sy_start), c))
 
-    def way_to(cell: Cell) -> list[Point]:
-        path = [cell]
-        while path[-1] in came_from:
+    def way_to(idx: int) -> list[Point]:
+        path = [idx]
+        while came_from[path[-1]] != -1:
             path.append(came_from[path[-1]])
-        return [centre(c) for c in reversed(path[:-1])]  # drop the start cell
+        return [(x_coords[k // height], y_coords[k % height]) for k in reversed(path[:-1])]  # drop the start cell
 
     # A* search. Steps go to the 8 neighbours. A diagonal step needs both side cells free.
-    neighbors = _NEIGHBORS if CELL == _DEFAULT_CELL else tuple(
-        (di, dj, CELL * math.hypot(di, dj)) for di in (-1, 0, 1) for dj in (-1, 0, 1) if (di, dj) != (0, 0)
+    neighbors = tuple(
+        (di, dj, di * height + dj, CELL * d, di * height, dj)
+        for (di, dj), d in zip(_STEP_DIRS, _STEP_DISTS)
     )
+    goal_idx = goal_cell[0] * height + goal_cell[1]
     goal_cx, goal_cy = centre(goal_cell)
     goal_x, goal_y = goal
-    came_from: dict[Cell, Cell] = {}
-    cost = {start_cell: 0.0}
-    frontier = [(math.hypot(start[0] - goal_cx, start[1] - goal_cy), start_cell)]
-    best = start_cell  # the reached cell nearest to the goal, for toward
-    best_dist = math.hypot(x_coords[best[0]] - goal_x, y_coords[best[1]] - goal_y) if inside(best) else distance(centre(best), goal)
+    came_from = [-1] * size
+    cost = [math.inf] * size
+    cost[start_idx] = 0.0
+    frontier = [(math.hypot(sx_start - goal_cx, sy_start - goal_cy), start_idx)]
+    best = start_idx  # the reached cell nearest to the goal, for toward
+    best_dist = math.hypot(x_coords[start_cell[0]] - goal_x, y_coords[start_cell[1]] - goal_y) if (
+        0 <= start_cell[0] < width and 0 <= start_cell[1] < height
+    ) else distance(centre(start_cell), goal)
     # Toward the goal, not round the houses: only cells whose way is no longer than the goal is far
     # (the recorded case found a cell 0.9 m from the operator, but over a 4.8 m detour out of view).
     detour = distance(start, goal)
-    closed: set[Cell] = set()
+    closed = bytearray(size)
     while frontier:
         _, current = heapq.heappop(frontier)
-        if current == goal_cell:
+        if current == goal_idx:
             return way_to(current)
-        if current in closed:
+        if closed[current]:
             continue
-        closed.add(current)
+        closed[current] = 1
         cur_cost = cost[current]
+        ci, cj = divmod(current, height)
         if cur_cost <= detour:
-            cd = math.hypot(x_coords[current[0]] - goal_x, y_coords[current[1]] - goal_y)
+            cd = math.hypot(x_coords[ci] - goal_x, y_coords[cj] - goal_y)
             if cd < best_dist:
                 best = current  # the cost of a popped cell is final (the guess never overestimates)
                 best_dist = cd
-        ci, cj = current
-        for di, dj, step_cost in neighbors:
+        for di, dj, d_idx, step_cost, di_off, dj_off in neighbors:
             ni, nj = ci + di, cj + dj
-            nxt = (ni, nj)
-            if not (0 <= ni < width and 0 <= nj < height) or nxt in blocked or nxt in closed:
+            if not (0 <= ni < width and 0 <= nj < height):
                 continue
-            if di and dj and ((ni, cj) in blocked or (ci, nj) in blocked):
+            nxt = current + d_idx
+            if blocked[nxt] or closed[nxt]:
+                continue
+            if di and dj and (blocked[current + di_off] or blocked[current + dj_off]):
                 continue
             new_cost = cur_cost + step_cost
-            if new_cost < cost.get(nxt, math.inf):
+            if new_cost < cost[nxt]:
                 cost[nxt] = new_cost
                 came_from[nxt] = current
                 guess = new_cost + math.hypot(x_coords[ni] - goal_cx, y_coords[nj] - goal_cy)
@@ -457,7 +486,7 @@ def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
     # The search ran out: every cell we can reach was visited, and best is the nearest to the goal.
     if toward is not None:
         gain = distance(start, goal) - best_dist
-        toward["path"] = way_to(best) if best != start_cell and gain >= TOWARD_GAIN else None
+        toward["path"] = way_to(best) if best != start_idx and gain >= TOWARD_GAIN else None
     return None
 
 

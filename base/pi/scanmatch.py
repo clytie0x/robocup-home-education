@@ -81,12 +81,23 @@ def _best_rotation(src, dst):
     return r, cd - r @ cs
 
 
-def _match_prepared(fixed, moving, along, guess, iterations, max_points):
+def prepare_fixed(fixed, max_points=None):
+    """Precompute thinned surface points, tangents, and reach for a fixed base-frame point array."""
+    if len(fixed) < 20:
+        raise ValueError("too few usable points: %d" % len(fixed))
+    along = tangents(fixed)
     half = SURFACE_GAP / 2
     if max_points:
         keep = np.arange(0, len(fixed), math.ceil(len(fixed) / max_points))
         half = reach(fixed, keep)
         fixed, along = fixed[keep], along[keep]
+    return fixed, along, half
+
+
+def _match_icp(fixed, along, half, moving, guess, iterations=60, max_points=None):
+    if len(moving) < 20:
+        raise ValueError("too few usable points: %d" % len(moving))
+    if max_points:
         moving = moving[::math.ceil(len(moving) / max_points)]
     x, y, yaw = guess
     r = np.array([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]])
@@ -110,6 +121,15 @@ def _match_prepared(fixed, moving, along, guess, iterations, max_points):
     turned = math.atan2(r[1, 0], r[0, 0])
     turned = yaw + math.atan2(math.sin(turned - yaw), math.cos(turned - yaw))  # near the guess, so 190 deg stays 190
     return float(t[0]), float(t[1]), turned, float((dist < AGREE).mean())
+
+
+def _match_prepared(fixed, moving, along, guess, iterations, max_points):
+    half = SURFACE_GAP / 2
+    if max_points:
+        keep = np.arange(0, len(fixed), math.ceil(len(fixed) / max_points))
+        half = reach(fixed, keep)
+        fixed, along = fixed[keep], along[keep]
+    return _match_icp(fixed, along, half, moving, guess, iterations, max_points)
 
 
 def match(before, after, p=None, guess=(0.0, 0.0, 0.0), iterations=60, max_points=None):

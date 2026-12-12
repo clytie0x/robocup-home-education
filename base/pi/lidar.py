@@ -216,6 +216,8 @@ def is_body(deg, meters):
     """The four aluminium posts seen in 11 scans: 0.18 m at about +-111 deg and 0.31 m at +-146 deg."""
     if meters <= 0.12:
         return True
+    if meters > 0.40 and meters >= BODY_INSIDE * 1.415 + abs(LIDAR_X):
+        return False
     if meters <= 0.25 and 100 <= abs(deg) <= 120:
         return True
     if meters <= 0.40 and 138 <= abs(deg) <= 155:
