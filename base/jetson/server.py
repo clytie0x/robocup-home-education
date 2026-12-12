@@ -66,6 +66,9 @@ def seen_in(jpeg, detector, reid, pose=None, gate=None, normalise="none"):
     except RuntimeError as exc:
         print("detector: 0 people: TensorRT execute failed: %s" % exc, flush=True)
         return {"people": [], "objects": [], "empty": "TensorRT execute failed: %s" % exc}
+    prepped = getattr(detector, "_last_prepped", None)
+    if hasattr(detector, "_last_prepped"):
+        detector._last_prepped = None
     try:
         looks = reid.looks(bgr, [b[:4] for b in boxes])
     except RuntimeError as exc:
@@ -83,7 +86,11 @@ def seen_in(jpeg, detector, reid, pose=None, gate=None, normalise="none"):
             person["colour"] = [float(v) for v in colours[i]]
         people.append(person)
     if pose is not None:
-        attach_keypoints(people, pose.poses(bgr))
+        if prepped is not None and getattr(pose, "_h", None) == prepped[0] and getattr(pose, "_w", None) == prepped[1]:
+            poses = pose.poses(bgr, prepped=(prepped[2], prepped[3]))
+        else:
+            poses = pose.poses(bgr)
+        attach_keypoints(people, poses)
     seen = {"people": people,
             "objects": [{"cls": o[5], "box": [float(v) for v in o[:4]], "conf": float(o[4])} for o in objects]}
     if getattr(reid, "backend", None):  # the model the looks come from: the Pi never compares two models' looks
@@ -155,10 +162,12 @@ class Pose:
         self._engine = Engine(engine_path)
         _, _, self._h, self._w = self._engine.input_shape
 
-    def poses(self, bgr):
-        from detector import letterbox
-
-        x, scale = letterbox(bgr, self._h, self._w, yolox=False)
+    def poses(self, bgr, prepped=None):
+        if prepped is not None:
+            x, scale = prepped
+        else:
+            from detector import letterbox
+            x, scale = letterbox(bgr, self._h, self._w, yolox=False)
         return decode_pose(self._engine.run(x)[0], scale, bgr.shape[1], bgr.shape[0])
 
 
@@ -262,6 +271,10 @@ class Server:
             except socket.timeout:
                 continue
             conn.settimeout(self._poll)
+            try:
+                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
             if self._current is not None:  # a new client replaces the old one
                 try:
                     self._current.shutdown(socket.SHUT_RDWR)
@@ -294,7 +307,7 @@ class Server:
                         found = {"people": [], "objects": []}
                     reply = {"seq": header["seq"], "t": header["t"]}
                     reply.update(found if isinstance(found, dict) else {"people": found})
-                    reply = json.dumps(reply).encode("utf-8")
+                    reply = json.dumps(reply, separators=(",", ":")).encode("utf-8")
                     conn.sendall(struct.pack(">I", len(reply)) + reply)
             except (OSError, ValueError, KeyError, TypeError):
                 return  # bad or closed connection: drop it, the Pi reconnects

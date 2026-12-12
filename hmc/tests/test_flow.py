@@ -749,8 +749,10 @@ def test_unreachable_pick_and_a_slow_cycle_are_named(tmp_path):
     flow = begin(tmp_path, "slow")
     follow(flow)
     out = flow.on_event("base_run_ended||slow cycle 0.51 s", 9.0)
+    assert flow.state == "FAILED"
+    assert flow.running is False
     assert flow.reason["code"] == "SLOW_CYCLE"
-    assert "go_back" in actions(out)
+    assert "go_back" not in actions(out)
 
 
 def test_step_index_follows_the_rulebook_order(tmp_path):
@@ -871,3 +873,26 @@ def test_yes_we_are_at_the_car_now_stores_the_car(tmp_path):
     flow.on_heard("yes, we are at the car now.", 3.2)
     assert flow.state == "AT_CAR"
     assert flow.car_pose == {"x": 4.0, "y": 1.5, "heading": 0.4}
+
+
+def test_pi_end_slow_cycle_fails_immediately_without_returning(tmp_path):
+    flow = begin(tmp_path, "slow-status")
+    follow(flow)
+    out = flow.on_status({"end": "slow cycle: 0.42 s from cycle start to send"}, 101.0)
+    assert flow.state == "FAILED"
+    assert flow.running is False
+    assert flow.reason["code"] == "SLOW_CYCLE"
+    assert "go_back" not in actions(out)
+
+
+def test_arrived_home_drop_bag_uses_reachable_drop_x(tmp_path):
+    flow = begin(tmp_path, "drop-at")
+    follow(flow)
+    to_car(flow)
+    to_point(flow)
+    to_pick(flow)
+    flow.on_event("grab_success", 8.0)
+    out = flow.on_event("at_start", 9.0)
+    assert flow.state == "DROPPING"
+    cmds = [item["params"] for kind, item in out if kind == "cmd" and item["action"] == "drop_bag"]
+    assert cmds == [{"x": 0.33, "y": 0.0}]

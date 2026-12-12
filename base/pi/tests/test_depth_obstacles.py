@@ -104,6 +104,55 @@ class DepthObstacleTest(unittest.TestCase):
         pts = depth_obstacles.points(depth, P)
         self.assertEqual(len(pts), 0)
 
+    def test_grid_dedup_matches_unique_reference_across_scenes(self):
+        import footprint
+        real = params.load()
+
+        def ref_points(depth, p, heights=False):
+            valid = depth > 0
+            if any(third.mean() < depth_obstacles.MIN_VALID_SHARE for third in np.array_split(valid, 3, axis=1)):
+                return None
+            near = valid & (depth < depth_obstacles.MAX_RANGE * 1000)
+            right, down = depth_obstacles._rays(depth.shape, p["camera_hfov_deg"])
+            z = depth[near] / 1000.0
+            pitch = math.radians(p["camera_pitch_deg"])
+            ahead = p["camera_x"] + z * math.cos(pitch) + (down[near] * z) * math.sin(pitch)
+            left = p["camera_y"] + right[near] * z
+            up = p["camera_height"] + z * math.sin(pitch) - (down[near] * z) * math.cos(pitch)
+            keep = (up > depth_obstacles.MIN_HEIGHT) & (up < p["robot_height"])
+            xy = np.column_stack([ahead[keep], left[keep]])
+            if len(xy) == 0:
+                return np.empty((0, 3)) if heights else xy
+            cells = np.floor(xy / depth_obstacles.CELL).astype(np.int64)
+            _, first, inverse, counts = np.unique(cells, axis=0, return_index=True, return_inverse=True, return_counts=True)
+            top = np.full(len(first), -np.inf)
+            np.maximum.at(top, inverse.ravel(), up[keep])
+            good = np.flatnonzero(counts >= depth_obstacles.MIN_CELL_PIXELS)
+            good = good[np.argsort(first[good])]
+            xy, top = xy[first[good]], top[good]
+            kept = footprint.drop_self(xy, p, sensor="depth")
+            if not heights:
+                return kept
+            return np.column_stack([kept, top[~footprint.own_mask(xy, p)]]) if len(xy) else np.empty((0, 3))
+
+        scenes = [
+            scene_depth(real),
+            scene_depth(real, [(0.26, -0.05, 0.05, 0.1, 0.4), (1.2, -0.4, 0.4, 0.0, 0.8), (1.8, -0.9, -0.2, 0.5, 0.95)]),
+            scene_depth(real, [(1.1, 0.1, 0.5, 0.2, 0.6)]),
+        ]
+        # Also include stray pixels below MIN_CELL_PIXELS
+        scenes[2][120, 100] = 1100
+        scenes[2][120, 101] = 1100
+        for depth in scenes:
+            for h in (False, True):
+                got = depth_obstacles.points(depth, real, heights=h)
+                got_last = dict(depth_obstacles.points.last)
+                exp = ref_points(depth, real, heights=h)
+                exp_last = dict(footprint.LAST["depth"])
+                np.testing.assert_allclose(got, exp, atol=1e-12)
+                self.assertEqual(got_last["count"], exp_last["count"])
+                self.assertEqual(got_last["nearest"], exp_last["nearest"])
+
 
 if __name__ == "__main__":
     unittest.main()

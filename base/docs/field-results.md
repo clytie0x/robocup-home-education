@@ -104,3 +104,15 @@ current commit from each host, including the running version if different.
 
 | Date | Trial | Run ID | Pi / Jetson commit | Result | Measurements and private evidence |
 |---|---|---|---|---|---|
+
+## 2026-12-04 to 2026-12-11 observations
+
+Read from the Pi (`~/hmc-base/VERSION.json`, `~/hmc-base/logs/`) and Jetson (`~/hmc-follow/VERSION.json`, `~/hmc-follow/runs/`, `~/hmc-follow/picks/`, `~/hmc-follow/handoff/`) on 2026-12-12. Both hosts ran deployed commit `47142c4` (deployed 2026-12-04 17:22 ICT).
+
+- **Arm pan axis conflict and camera distance offset** (see [ARM-TEAM-FIX.md](handoff/ARM-TEAM-FIX.md), [bag-distance-2026-12-04.md](handoff/bag-distance-2026-12-04.md)):
+  - Tape checks on 2026-12-04 and rest jaw-tip measurements on 2026-12-08 put the arm pan axis `0.10–0.12 m` behind the LiDAR (`x ≈ -0.10 to -0.12 m`), about `0.10 m` above the LiDAR (`~0.345 m` above floor), whereas `so100_ik.Mount.pan_xy`, `pick_bag_cam.ARM_PAN`, and `bag_robot_pan` use `(0.012, 0.0145)` and `base_z = 0.305`. Testing `pan_xy = (-0.12, 0.0145)` failed 25 of 54 `test_floor_pick.py` IK cases because standard floor targets exceed the URDF shoulder-to-wrist reach (`0.019–0.251 m`).
+  - `pick_bag_cam.py --dry-run` read `+0.17 to +0.19 m` too far across `0.30–0.60 m` tape marks (`0.47`, `0.584`, `0.638`, `0.740`, `0.77 m`), with `foot_row = 257 px` (which projects to `0.935 m` turning-centre / `0.747 m` robot frame) when the overlay covered only the top of the bag.
+  - Saved frames (`logs/pick_bag_cam.jpg`, `runs/20261209T204826-62368-6_look.jpg`) also show the orange arm resting in front of the bag in the `LOOK` view, partially occluding it.
+- **`SUCCESS_UNVERIFIED` picks (Dec 4–9):** Every lifted `pick_bag` in Dec 4–9 ended as `SUCCESS_UNVERIFIED` in `armstack.log` due to `"แขนท่าถือถุงบังภาพกล้องหน้า"` (hold pose in front-camera view) or `"ภาพก่อนหยิบไม่ใช่ถุงที่โมเดลหาเจอ"` (untrusted before-pick detection). `gripper_camera.json` is not present on the Jetson.
+- **Slow-cycle run terminations (Dec 9 & 11):** Pi runs `20261209-215635` and `20261211-150520` stopped on `slow cycle` (`0.40 s` and `0.42 s` from cycle start to send). In `20261211-150520`, `hmc.flow` entered `RETURNING` on `SLOW_CYCLE` after `run_follow.py` had exited and remained there until `OPERATOR_STOP` 57 minutes later.
+- **Telemetry DB growth:** `~/hmc-base/data/robot.db` reached 1.42 GB (`13,371,802` rows in `samples`) without `auto_vacuum` or `VACUUM`.

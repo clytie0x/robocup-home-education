@@ -36,6 +36,7 @@ import contextlib
 import dataclasses
 import json
 import math
+import queue
 import select
 import signal
 import socket
@@ -187,21 +188,75 @@ WHEELS_FORGET_S = 10.0  # s of a watched command with the wheels turning
 class Log:
     """logs/<start time>/log.jsonl, flushed every line so a crash keeps what came before."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, async_write=False):
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.file = open(self.folder / "log.jsonl", "a", encoding="utf-8")
+        self.async_write = bool(async_write)
+        self._queue = None
+        self._thread = None
+        if self.async_write:
+            self._queue = queue.Queue(maxsize=512)
+            self._thread = threading.Thread(target=self._writer, daemon=True)
+            self._thread.start()
+
+    def _writer(self):
+        while True:
+            item = self._queue.get()
+            if item is None:
+                return
+            kind = item[0]
+            try:
+                if kind == "write":
+                    self.file.write(json.dumps(item[1]) + "\n")
+                    self.file.flush()
+                elif kind == "scan_frame":
+                    _, n, scan, frame, encode = item
+                    self.save_scan(n, scan, encode(frame) if frame is not None else None)
+            except OSError:
+                pass
 
     def write(self, record):
-        self.file.write(json.dumps(record) + "\n")
-        self.file.flush()
+        if not self.async_write:
+            self.file.write(json.dumps(record) + "\n")
+            self.file.flush()
+            return
+        try:
+            self._queue.put_nowait(("write", record))
+        except queue.Full:
+            if "end" in record:
+                while True:
+                    try:
+                        self._queue.put_nowait(("write", record))
+                        return
+                    except queue.Full:
+                        with contextlib.suppress(queue.Empty):
+                            self._queue.get_nowait()
 
     def save_scan(self, n, scan, jpeg):
         (self.folder / ("scan-%06d.json" % n)).write_text(json.dumps(scan))
         if jpeg is not None:
             (self.folder / ("frame-%06d.jpg" % n)).write_bytes(jpeg)
 
+    def save_scan_frame(self, n, scan, frame, encode):
+        if not self.async_write:
+            self.save_scan(n, scan, encode(frame) if frame is not None else None)
+            return
+        if self._queue.qsize() < 384:
+            with contextlib.suppress(queue.Full):
+                self._queue.put_nowait(("scan_frame", n, scan, frame, encode))
+
     def close(self):
+        if self.async_write and self._thread is not None:
+            thread, self._thread = self._thread, None
+            while True:
+                try:
+                    self._queue.put_nowait(None)
+                    break
+                except queue.Full:
+                    with contextlib.suppress(queue.Empty):
+                        self._queue.get_nowait()
+            thread.join(5.0)
         self.file.close()
 
 
@@ -309,9 +364,13 @@ class State:
 
 def scan_points(scan, p):
     """Usable scan points (the robot's own posts left out) as an (N, 2) base-frame array."""
-    pts = [geometry.lidar_to_base((m * math.cos(math.radians(deg)), m * math.sin(math.radians(deg))), p)
-           for deg, m in lidar.usable(scan)]
-    return numpy.array(pts, dtype=float).reshape(-1, 2)
+    pts = lidar.usable(scan)
+    if not pts:
+        return numpy.empty((0, 2), dtype=float)
+    arr = numpy.asarray(pts, dtype=float)
+    rad = numpy.deg2rad(arr[:, 0])
+    r = arr[:, 1]
+    return numpy.column_stack((r * numpy.cos(rad) + p["lidar_x"], r * numpy.sin(rad)))
 
 
 def _stop_wheels(state):
@@ -1004,7 +1063,7 @@ def cycle(state, now):
     if frame is not None and state.link is not None:
         state._pose_tick = getattr(state, "_pose_tick", 0) + 1
         want_pose = (state.phase == BAG and state.bag.wants_pose) or (
-            state.dashboard is not None and state._pose_tick % 2 == 0)
+            getattr(state.dashboard, "streams", 0) > 0 and state._pose_tick % 2 == 0)
         if want_pose:
             try:
                 state.link.send(frame, pose=True)  # keypoints for bag pointing and live skeleton overlay (5 Hz)
@@ -1013,7 +1072,10 @@ def cycle(state, now):
         else:
             state.link.send(frame)
     if state.n % SAVE_EVERY == 0:
-        state.log.save_scan(state.n, scan, state.encode(frame) if frame is not None else None)
+        if getattr(state.log, "async_write", False):
+            state.log.save_scan_frame(state.n, scan, frame, state.encode)
+        else:
+            state.log.save_scan(state.n, scan, state.encode(frame) if frame is not None else None)
     state.n += 1
 
     operator = follower.last_operator_pos
@@ -1259,7 +1321,7 @@ def main(argv=None):
 
     for sig in STOP_SIGNALS[1:]:  # SIGINT already raises KeyboardInterrupt
         signal.signal(sig, _interrupt)
-    log = Log(LOG_ROOT / time.strftime("%Y%m%d-%H%M%S"))
+    log = Log(LOG_ROOT / time.strftime("%Y%m%d-%H%M%S"), async_write=True)
     print("logging to", log.folder)
     session = cam = link = wheels = server = page = remote = state = None
     global REMOTE

@@ -126,6 +126,22 @@ class MotionTest(unittest.TestCase):
         self.assertAlmostEqual(state.span, 0.05)
         self.assertAlmostEqual(state.v, 0.1, places=6)
 
+    def test_prepared_scan_cache_matches_uncached_across_cycles(self):
+        from test_scanmatch import offset_scan
+        scans = [(0.1 * k, (0.012 * k, 0.0, -0.001 * k), offset_scan((0.012 * k, 0.0, -0.001 * k), 2.5, 0.9, 0.1 * k))
+                 for k in range(10)]
+        cached = motion.MotionEstimator(P)
+        uncached = motion.MotionEstimator(P, match=motion._match)
+        for t, odom, scan in scans:
+            s1 = cached.update(t, odom, scan)
+            s2 = uncached.update(t, odom, scan)
+            self.assertEqual(s1.trusted, s2.trusted)
+            self.assertAlmostEqual(s1.agree, s2.agree, places=12)
+            self.assertAlmostEqual(s1.v, s2.v, places=12)
+            self.assertAlmostEqual(s1.w, s2.w, places=12)
+            for a, b in zip(s1.pose, s2.pose):
+                self.assertAlmostEqual(a, b, places=12)
+
 
 if __name__ == "__main__":
     unittest.main()

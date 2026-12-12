@@ -206,6 +206,38 @@ class HoldCheckFromTheSide(unittest.TestCase):
         self.assertIsNone(self.check(before.copy(), None, start=start))
         self.assertIsNone(self.check(np.zeros_like(before), None))
 
+    def test_in_view_ignores_arm_aside_of_spot_box_and_catches_overlap(self):
+        fake_cam = NS(
+            width=640, height=480,
+            pos=np.array([0.0, 0.0, 0.0]),
+            rot=np.eye(3),
+            project=lambda c: (float(c[0]), float(c[1])),
+        )
+        # Projected arm point at (80, 400): inside full frame, outside center bag box (220..448)
+        fake_kin = NS(
+            meshes=["gripper"],
+            link_points=lambda q, m: [np.array([80.0, 400.0, 1.0])],
+            to_user=lambda p: (p[0], p[1]),
+        )
+        cam_bag = bc.CameraBag(NS(kin=fake_kin, joints={j: 0.0 for j in bc.ARM}, table_z=0.0))
+        cam_bag.p = lambda key: (0.0, 0.0) if key == "bag_front_cam_pan" else ""
+        self.assertTrue(cam_bag.in_view(fake_cam, cam_bag.n.joints))
+        self.assertFalse(cam_bag.in_view(fake_cam, cam_bag.n.joints, box=(220.0, 360.0, 448.0, 480.0)))
+        self.assertTrue(cam_bag.in_view(fake_cam, cam_bag.n.joints, box=(70.0, 360.0, 200.0, 480.0)))
+
+    def test_place_left_verifies_when_arm_aside_and_rejects_orange_in_spot(self):
+        before = np.zeros((480, 640, 3), np.uint8)
+        before[410:480, 220:448] = (40, 40, 200)
+        start = dict(self.START, y1=479.0, frame=before)
+        # Orange gripper pixels inside the spot box (BGR ~ (0, 120, 255) -> HSV hue ~14)
+        occluded = np.zeros_like(before)
+        occluded[410:480, 220:320] = (0, 120, 255)
+        cam = bc.CameraBag(NS(kin=NS(heading0=0), joints={}))
+        self.assertIsNone(self.check(occluded, None, in_view=False, start=start, cam=cam))
+        self.assertIn("บัง", cam.hold_why)
+        # Arm aside (in_view=False for spot_box), spot shows clear floor
+        self.assertTrue(self.check(np.zeros_like(before), None, in_view=False, start=start, cam=cam))
+
 
 class SpotShowsFloorRealFrames(unittest.TestCase):
     """The Xtion frames of two real picks (robot, 2026-11-19), before the close and after the 20 cm lift. 15:17: the

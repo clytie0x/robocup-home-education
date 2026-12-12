@@ -772,6 +772,36 @@ class BankTest(Temp):
         with self.assertRaises(SystemExit):
             telemetry.main(args + ["--charged", "jetson"])
 
+    def test_auto_vacuum_and_vacuum_cli(self):
+        # Fresh DBs enable incremental auto_vacuum (2)
+        db = self.db()
+        self.assertEqual(db.execute("PRAGMA auto_vacuum").fetchone()[0], 2)
+        db.executemany("INSERT INTO samples VALUES (?, 'pi', 'm', ?)",
+                       [(float(i), float(i)) for i in range(4000)])
+        db.commit()
+        rec = self.recorder(keep_days=1)
+        rec.prune(now=100 * DAY)
+        db.commit()
+        self.assertEqual(db.execute("PRAGMA freelist_count").fetchone()[0], 0)
+        rec.close()
+        # Legacy DB with auto_vacuum=0 shrinks and switches to 2 on vacuum_db / --vacuum
+        legacy = self.dir / "legacy.db"
+        con = sqlite3.connect(str(legacy))
+        con.execute("PRAGMA auto_vacuum=NONE")
+        telemetry.migrate(con)
+        con.executemany("INSERT INTO samples VALUES (?, 'pi', 'm', ?)",
+                        [(float(i), float(i)) for i in range(4000)])
+        con.commit()
+        con.execute("DELETE FROM samples")
+        con.commit()
+        con.close()
+        before, after = telemetry.vacuum_db(legacy)
+        self.assertGreater(before, after)
+        check = telemetry.open_db(legacy)
+        self.assertEqual(check.execute("PRAGMA auto_vacuum").fetchone()[0], 2)
+        check.close()
+        self.assertEqual(telemetry.main(["--db", str(legacy), "--vacuum"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

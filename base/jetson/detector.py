@@ -30,7 +30,10 @@ def letterbox(bgr, height, width, yolox):
 
 def nms(boxes, scores, iou=IOU):
     """Greedy non-maximum suppression; returns kept indices, best score first."""
+    if not len(boxes):
+        return []
     order = np.argsort(-scores)
+    area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
     keep = []
     while order.size:
         i = order[0]
@@ -41,7 +44,6 @@ def nms(boxes, scores, iou=IOU):
         x2 = np.minimum(boxes[i, 2], boxes[rest, 2])
         y2 = np.minimum(boxes[i, 3], boxes[rest, 3])
         inter = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
-        area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
         order = rest[inter / (area[i] + area[rest] - inter + 1e-9) <= iou]
     return keep
 
@@ -102,6 +104,7 @@ class Detector:
         self._yolox = self._engine.output_shape[-1] == 85
         self.empty = None  # why the last detect returned no people; None when it returned some
         self._said = None
+        self._last_prepped = None
 
     def _note(self, text):
         self.empty = text
@@ -110,10 +113,14 @@ class Detector:
             self._said = text
 
     def _execute(self, bgr):
+        self._last_prepped = None
         try:
             x, scale = letterbox(bgr, self._h, self._w, self._yolox)
+            if not self._yolox:
+                self._last_prepped = (self._h, self._w, x, scale)
             return self._engine.run(x)[0], scale
         except RuntimeError as exc:
+            self._last_prepped = None
             self._note("TensorRT execute failed: %s" % exc)
             return None, None
 

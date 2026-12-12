@@ -281,6 +281,35 @@ class PoseRequestTests(unittest.TestCase):
         ask(srv.port, dict(base, seq=2, pose=True), b"")
         self.assertEqual(calls, [False, True])
 
+    def test_pose_reuses_detector_letterbox_when_input_shapes_match(self):
+        import numpy as np
+        from unittest import mock
+
+        import detector
+
+        det = detector.Detector.__new__(detector.Detector)
+        det._engine = type("E", (), {"run": staticmethod(lambda x: [np.zeros((1, 84, 1), np.float32)])})()
+        det._h, det._w, det._yolox = 480, 640, False
+        det.empty = det._said = det._last_prepped = None
+
+        pose_eng = server.Pose.__new__(server.Pose)
+        pose_eng._engine = type("P", (), {"run": staticmethod(lambda x: [np.zeros((1, 56, 1), np.float32)])})()
+        pose_eng._h, pose_eng._w = 480, 640
+
+        real_letterbox = detector.letterbox
+        calls = []
+
+        def spy_letterbox(bgr, h, w, yolox=True):
+            calls.append((h, w))
+            return real_letterbox(bgr, h, w, yolox)
+
+        with mock.patch.object(detector, "letterbox", side_effect=spy_letterbox):
+            server.seen_in(jpeg_320x240(), det, FakeReId(), pose=pose_eng)
+            self.assertEqual(calls, [(480, 640)])
+            pose_eng._h, pose_eng._w = 256, 320
+            server.seen_in(jpeg_320x240(), det, FakeReId(), pose=pose_eng)
+            self.assertEqual(calls, [(480, 640), (480, 640), (256, 320)])
+
     def test_pose_every_nth_frame_when_configured(self):
         srv, calls = self.serve(pose_every=3)
         with socket.create_connection(("127.0.0.1", srv.port), timeout=2) as sock:

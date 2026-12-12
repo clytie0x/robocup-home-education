@@ -30,27 +30,39 @@ def _xy(deg, meters):
 def clusters(scan):
     """Small objects standing in front of what is behind them, as (x, y) centres."""
     points = sorted((deg, m) for deg, m in usable(scan))
+    if not points:
+        return []
+    pts = [(deg, m, m * math.cos(math.radians(deg)), m * math.sin(math.radians(deg))) for deg, m in points]
     groups, current = [], []
-    for deg, m in points:
-        if current and math.dist(_xy(deg, m), _xy(*current[-1])) > GAP:
-            groups.append(current)
-            current = []
-        current.append((deg, m))
+    gap2 = GAP * GAP
+    for item in pts:
+        if current:
+            dx, dy = item[2] - current[-1][2], item[3] - current[-1][3]
+            if dx * dx + dy * dy > gap2:
+                groups.append(current)
+                current = []
+        current.append(item)
     if current:
         groups.append(current)
-    if len(groups) > 1 and math.dist(_xy(*groups[0][0]), _xy(*groups[-1][-1])) <= GAP:
-        groups[0] = groups.pop() + groups[0]  # the object across the -180/180 seam
+    if len(groups) > 1:
+        dx = groups[0][0][2] - groups[-1][-1][2]
+        dy = groups[0][0][3] - groups[-1][-1][3]
+        if dx * dx + dy * dy <= gap2:
+            groups[0] = groups.pop() + groups[0]  # the object across the -180/180 seam
     centres = []
+    ng = len(groups)
     for i, g in enumerate(groups):
-        xy = [_xy(deg, m) for deg, m in g]
-        length = sum(math.dist(a, b) for a, b in zip(xy, xy[1:]))
-        if len(g) < 2 or not MIN_WIDTH <= length <= MAX_WIDTH or min(m for _, m in g) > MAX_RANGE:
+        if len(g) < 2 or min(item[1] for item in g) > MAX_RANGE:
+            continue
+        length = sum(math.hypot(b[2] - a[2], b[3] - a[3]) for a, b in zip(g, g[1:]))
+        if not MIN_WIDTH <= length <= MAX_WIDTH:
             continue
         # A piece of wall seen between two legs has nearer neighbours; a leg has further ones.
-        before, after = groups[i - 1][-1][1], groups[(i + 1) % len(groups)][0][1]
-        if len(groups) > 1 and (before < g[0][1] or after < g[-1][1]):
+        before, after = groups[i - 1][-1][1], groups[(i + 1) % ng][0][1]
+        if ng > 1 and (before < g[0][1] or after < g[-1][1]):
             continue
-        centres.append((sum(x for x, _ in xy) / len(xy), sum(y for _, y in xy) / len(xy)))
+        n = len(g)
+        centres.append((sum(item[2] for item in g) / n, sum(item[3] for item in g) / n))
     return centres
 
 
@@ -88,8 +100,9 @@ class LegTracker:
         if self.pos is not None:
             self.pos = moved(self.pos, v, w, dt)
 
-    def update(self, scan, now, lock_at=None):
-        people = candidates(scan)
+    def update(self, scan, now, lock_at=None, people=None):
+        if people is None:
+            people = candidates(scan)
         if lock_at is not None:
             fix = lock_at
             near = [p for p in people if math.dist(p, fix) <= LOCK]
