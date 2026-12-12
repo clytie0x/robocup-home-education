@@ -1,10 +1,11 @@
 """Obstacle circles for the planner, in the odometry frame."""
 import math
 
+import numpy as np
+
 from hmc.world import Circle
 
 import footprint
-import geometry
 import lidar
 
 RADIUS = 0.05  # m
@@ -34,38 +35,68 @@ class ObstacleMemory:
         point's height above the floor (m), or None: an overhang (OVERHANG_M or higher) within FREEZE_R is kept
         while the camera cannot see it; everything else ages DEPTH_KEEP as before.
         """
+        px0, py0, yaw = pose
+        c, s = math.cos(yaw), math.sin(yaw)
+        people_list = list(people)
+        clear2 = PERSON_CLEAR * PERSON_CLEAR
+
         def near_person(x, y):
-            return any(math.dist((x, y), person) < PERSON_CLEAR for person in people)
+            return any((x - px) * (x - px) + (y - py) * (y - py) < clear2 for px, py in people_list) if people_list else False
 
         seen = set()
-        for i, xy in enumerate(() if depth_points is None else depth_points):
-            x, y = geometry.base_to_odom((float(xy[0]), float(xy[1])), pose)
-            if not near_person(x, y):
-                cell = (math.floor(x / DEPTH_CELL), math.floor(y / DEPTH_CELL))
-                z = None if heights is None else float(heights[i])
-                old = self._depth.get(cell)
-                if z is not None and old is not None and old[3] is not None:
-                    z = max(z, old[3])
-                self._depth[cell] = (x, y, now, z)
-                seen.add(cell)
+        if depth_points is not None:
+            pts_iter = depth_points.tolist() if hasattr(depth_points, "tolist") else depth_points
+            h_iter = None if heights is None else (heights.tolist() if hasattr(heights, "tolist") else heights)
+            for i, (bx, by) in enumerate(pts_iter):
+                x = px0 + c * bx - s * by
+                y = py0 + s * bx + c * by
+                if not near_person(x, y):
+                    cell = (math.floor(x / DEPTH_CELL), math.floor(y / DEPTH_CELL))
+                    z = None if h_iter is None else float(h_iter[i])
+                    old = self._depth.get(cell)
+                    if z is not None and old is not None and old[3] is not None:
+                        z = max(z, old[3])
+                    self._depth[cell] = (x, y, now, z)
+                    seen.add(cell)
+
+        p = self.p
+        cam_x, cam_y, cam_h = p["camera_x"], p.get("camera_y", 0.0), p["camera_height"]
+        width, height = DEPTH_SIZE
+        half = math.radians(p["camera_hfov_deg"]) / 2
+        top = math.atan(((height - 1) / 2) / ((width / 2) / math.tan(half)))
+        pitch = math.radians(p["camera_pitch_deg"])
+        half_lim, top_lim = half - VIEW_MARGIN, top - VIEW_MARGIN
+        freeze_r2 = FREEZE_R * FREEZE_R
         for cell, (x, y, t, z) in list(self._depth.items()):
-            if cell not in seen and z is not None and self._unseen_overhang(geometry.odom_to_base((x, y), pose), z):
+            if cell in seen or z is None or z < OVERHANG_M:
+                continue
+            dx_o, dy_o = x - px0, y - py0
+            if dx_o * dx_o + dy_o * dy_o > freeze_r2:
+                continue
+            bx = c * dx_o + s * dy_o
+            by = -s * dx_o + c * dy_o
+            dx, dy, dz = bx - cam_x, by - cam_y, z - cam_h
+            up = math.atan2(dz, math.hypot(dx, dy)) - pitch
+            if abs(math.atan2(dy, dx)) > half_lim or up > top_lim:
                 self._depth[cell] = (x, y, now, z)  # out of view close by: kept until the camera can check it
         self._depth = {cell: kept for cell, kept in self._depth.items() if now - kept[2] <= DEPTH_KEEP}
 
         lidar_cells = {}
-        bases = []
-        for deg, metres in lidar.usable(scan):
-            rad = math.radians(deg)
-            bases.append(geometry.lidar_to_base((metres * math.cos(rad), metres * math.sin(rad)), self.p))
-        if bases:
-            own = footprint.own_mask(bases, self.p)  # the arm, cable and bag are not obstacles for the planner
-            for base, is_self in zip(bases, own):
-                if is_self:
-                    continue
-                x, y = geometry.base_to_odom(base, pose)
-                if not near_person(x, y):
-                    lidar_cells.setdefault((math.floor(x / LIDAR_CELL), math.floor(y / LIDAR_CELL)), (x, y))
+        usable = lidar.usable(scan)
+        if usable:
+            arr = np.asarray(usable, dtype=float)
+            rad = np.deg2rad(arr[:, 0])
+            r = arr[:, 1]
+            bases = np.column_stack((r * np.cos(rad) + p["lidar_x"], r * np.sin(rad)))
+            own = footprint.own_mask(bases, p)  # the arm, cable and bag are not obstacles for the planner
+            kept_b = bases[~own]
+            if len(kept_b):
+                bx, by = kept_b[:, 0], kept_b[:, 1]
+                ox = px0 + c * bx - s * by
+                oy = py0 + s * bx + c * by
+                for x, y in zip(ox.tolist(), oy.tolist()):
+                    if not near_person(x, y):
+                        lidar_cells.setdefault((math.floor(x / LIDAR_CELL), math.floor(y / LIDAR_CELL)), (x, y))
 
         return [Circle(x, y, RADIUS) for x, y in lidar_cells.values()] + [
             Circle(x, y, RADIUS) for x, y, _, _ in self._depth.values() if not near_person(x, y)

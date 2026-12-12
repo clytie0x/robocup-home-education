@@ -23,19 +23,26 @@ DEFAULT_SECTORS = (
 LAST = {}  # sensor -> {count, nearest} from the last drop_self, for the cycle log
 _A = numpy.array(FOOTPRINT, dtype=float)  # corners, counter-clockwise
 _AB = numpy.roll(_A, -1, axis=0) - _A
-REACH = float(numpy.hypot(_A[:, 0], _A[:, 1]).max())  # 0.256 m, the farthest corner from the centre
+_AX, _AY = _A[:, 0], _A[:, 1]
+_ABX, _ABY = _AB[:, 0], _AB[:, 1]
+_AB_NORM2 = _ABX * _ABX + _ABY * _ABY
+REACH = float(numpy.hypot(_AX, _AY).max())  # 0.256 m, the farthest corner from the centre
 
 
 def body_gap(points, x, y, th):
     """Distance (m) from each point to the outline of the robot at pose (x, y, th); negative inside."""
     pts = numpy.asarray(points, dtype=float).reshape(-1, 2)
+    if not len(pts):
+        return numpy.empty(0, dtype=float)
     c, s = math.cos(th), math.sin(th)
     dx, dy = pts[:, 0] - x, pts[:, 1] - y
-    local = numpy.stack([c * dx + s * dy, -s * dx + c * dy], axis=1)[:, None, :]  # (N, 1, 2)
-    rel = local - _A  # (N, 8, 2)
-    t = numpy.clip((rel * _AB).sum(axis=2) / (_AB * _AB).sum(axis=1), 0.0, 1.0)
-    dist = numpy.hypot(*(rel - t[..., None] * _AB).transpose(2, 0, 1)).min(axis=1)
-    inside = ((_AB[:, 0] * rel[..., 1] - _AB[:, 1] * rel[..., 0]) >= 0).all(axis=1)
+    lx = (c * dx + s * dy)[:, None]
+    ly = (-s * dx + c * dy)[:, None]
+    rx = lx - _AX
+    ry = ly - _AY
+    t = numpy.clip((rx * _ABX + ry * _ABY) / _AB_NORM2, 0.0, 1.0)
+    dist = numpy.hypot(rx - t * _ABX, ry - t * _ABY).min(axis=1)
+    inside = ((_ABX * ry - _ABY * rx) >= 0).all(axis=1)
     return numpy.where(inside, -dist, dist)
 
 
@@ -53,7 +60,19 @@ def sweep_clear(points, poses, margin=MARGIN):
     if not len(pts):
         return True
     # one point per GRID cell, at its centre; the margin grows by the farthest a point moved
-    pts = (numpy.unique(numpy.floor(pts / GRID), axis=0) + 0.5) * GRID
+    cells = numpy.floor(pts / GRID).astype(numpy.int64)
+    cx, cy = cells[:, 0], cells[:, 1]
+    cx0, cx1 = int(cx.min()), int(cx.max())
+    cy0, cy1 = int(cy.min()), int(cy.max())
+    span_y = cy1 - cy0 + 1
+    grid_size = (cx1 - cx0 + 1) * span_y
+    if grid_size <= 65536:
+        keys = (cx - cx0) * span_y + (cy - cy0)
+        uniq = numpy.flatnonzero(numpy.bincount(keys, minlength=grid_size))
+        ux, uy = numpy.divmod(uniq, span_y)
+        pts = numpy.column_stack((ux + cx0 + 0.5, uy + cy0 + 0.5)) * GRID
+    else:
+        pts = (numpy.unique(cells, axis=0) + 0.5) * GRID
     margin += GRID * math.sqrt(0.5)
     allowed = numpy.minimum(body_gap(pts, 0.0, 0.0, 0.0), margin) - TOL
     return all(not (body_gap(pts, px, py, pth) < allowed).any() for px, py, pth in poses)
@@ -116,15 +135,25 @@ def own_mask(points, p=None):
     return own
 
 
-def drop_self(points, p=None, sensor=None):
-    """The points that are not the robot. With sensor, LAST[sensor] records how many were dropped and the nearest."""
+def _drop_self_with_mask(points, p=None, sensor=None):
+    """Return `(kept, keep_mask)` while recording LAST[sensor] identically to drop_self."""
     pts = numpy.asarray(points, dtype=float).reshape(-1, 2)
+    if not len(pts):
+        if sensor is not None:
+            LAST[sensor] = {"sensor": sensor, "count": 0, "nearest": None}
+        return pts, numpy.zeros(0, dtype=bool)
     own = own_mask(pts, p)
-    dropped = pts[own] if len(pts) else pts
+    dropped = pts[own]
     nearest = None
     if len(dropped):
         i = int(numpy.hypot(dropped[:, 0], dropped[:, 1]).argmin())
         nearest = describe(sensor, dropped[i])
     if sensor is not None:
-        LAST[sensor] = {"sensor": sensor, "count": int(own.sum()) if len(own) else 0, "nearest": nearest}
-    return pts[~own] if len(pts) else pts
+        LAST[sensor] = {"sensor": sensor, "count": int(own.sum()), "nearest": nearest}
+    keep = ~own
+    return pts[keep], keep
+
+
+def drop_self(points, p=None, sensor=None):
+    """The points that are not the robot. With sensor, LAST[sensor] records how many were dropped and the nearest."""
+    return _drop_self_with_mask(points, p, sensor)[0]

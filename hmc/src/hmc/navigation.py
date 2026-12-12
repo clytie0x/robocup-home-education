@@ -5,6 +5,7 @@ We lay a grid over the area around the robot and the goal, mark the cells that a
 close to a shape, and search for the shortest free path with A*.
 """
 
+import functools
 import heapq
 import math
 
@@ -133,41 +134,72 @@ def _close_plan(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
     return None
 
 
+@functools.lru_cache(maxsize=4)
+def _footprint_edges(footprint):
+    reach = max(math.hypot(px, py) for px, py in footprint)
+    edges = tuple(
+        (ax, ay, bx - ax, by - ay, (bx - ax) ** 2 + (by - ay) ** 2)
+        for (ax, ay), (bx, by) in zip(footprint, footprint[1:] + footprint[:1])
+    )
+    return reach, edges
+
+
+def _footprint_geometry():
+    return _footprint_edges(tuple(hmc_world.FOOTPRINT))
+
+
+def _outline_dist_cs(px: float, py: float, pos_x: float, pos_y: float, c: float, s: float, edges) -> float:
+    dx, dy = px - pos_x, py - pos_y
+    x, y = c * dx + s * dy, -s * dx + c * dy  # in the robot frame
+    best, inside = math.inf, True
+    for ax, ay, ex, ey, norm2 in edges:
+        t = ((x - ax) * ex + (y - ay) * ey) / norm2
+        if t < 0.0:
+            t = 0.0
+        elif t > 1.0:
+            t = 1.0
+        d = math.hypot(x - ax - t * ex, y - ay - t * ey)
+        if d < best:
+            best = d
+        if inside and ex * (y - ay) - ey * (x - ax) < 0.0:
+            inside = False
+    return -best if inside else best
+
+
 def outline_gap(pos: Point, heading: float, shapes: list[Shape]) -> float:
     """Smallest clearance of the robot's real outline at pos, facing heading, to the shapes.
 
     Shapes farther than the outline can reach plus NEAR only give a lower bound, which is
     above NEAR, so the answer is exact wherever it is below NEAR.
     """
-    reach = max(math.hypot(px, py) for px, py in hmc_world.FOOTPRINT)
+    reach, edges = _footprint_geometry()
+    px, py = pos
+    c, s = math.cos(heading), math.sin(heading)
     near, gap = [], math.inf
-    for s in shapes:
-        here = s.clearance(pos)
+    for shape in shapes:
+        here = shape.clearance(pos)
         if here >= reach + NEAR:
-            gap = min(gap, here - reach)
-        elif isinstance(s, Circle):
-            gap = min(gap, _outline_distance(s.x, s.y, pos, heading) - s.r)  # exact, and 10 times cheaper
+            d = here - reach
+            if d < gap:
+                gap = d
+        elif isinstance(shape, Circle):
+            d = _outline_dist_cs(shape.x, shape.y, px, py, c, s, edges) - shape.r  # exact, and 10 times cheaper
+            if d < gap:
+                gap = d
         else:
-            near.append(s)
+            near.append(shape)
     if near:
-        body = hmc_world.outline(pos[0], pos[1], heading)
-        gap = min(gap, min(s.clearance(p) for s in near for p in body))
+        body = hmc_world.outline(px, py, heading)
+        d = min(shape.clearance(p) for shape in near for p in body)
+        if d < gap:
+            gap = d
     return gap
 
 
 def _outline_distance(px: float, py: float, pos: Point, heading: float) -> float:
     """Distance from the point to the robot's outline at pos, facing heading; negative inside."""
-    c, s = math.cos(heading), math.sin(heading)
-    dx, dy = px - pos[0], py - pos[1]
-    x, y = c * dx + s * dy, -s * dx + c * dy  # in the robot frame
-    best, inside = math.inf, True
-    corners = hmc_world.FOOTPRINT
-    for (ax, ay), (bx, by) in zip(corners, corners[1:] + corners[:1]):
-        ex, ey = bx - ax, by - ay
-        t = max(0.0, min(1.0, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey)))
-        best = min(best, math.hypot(x - ax - t * ex, y - ay - t * ey))
-        inside = inside and ex * (y - ay) - ey * (x - ax) >= 0  # left of every edge (counter-clockwise)
-    return -best if inside else best
+    _, edges = _footprint_geometry()
+    return _outline_dist_cs(px, py, pos[0], pos[1], math.cos(heading), math.sin(heading), edges)
 
 
 def path_clear(path: list[Point], start: Point, start_heading: float | None,
@@ -183,6 +215,26 @@ def path_clear(path: list[Point], start: Point, start_heading: float | None,
     stands closer to than margin only has to get no closer.
     """
     points = [start] + path
+    reach, _ = _footprint_geometry()
+    along_path = 0.0
+    max_r = 0.0
+    sx, sy = start
+    for a, b in zip(points, points[1:]):
+        length = distance(a, b)
+        if length < 1e-9:
+            continue
+        if along_path >= OUTLINE_HORIZON:
+            break
+        along_path += length
+        ra = math.hypot(a[0] - sx, a[1] - sy)
+        rb = math.hypot(b[0] - sx, b[1] - sy)
+        if ra > max_r:
+            max_r = ra
+        if rb > max_r:
+            max_r = rb
+    thresh = max_r + reach + margin + 1e-6
+    near_shapes = [s for s in shapes if s.clearance(start) <= thresh]
+
     facing = start_heading
     along_path = 0.0
     for i, (a, b) in enumerate(zip(points, points[1:])):
@@ -195,7 +247,7 @@ def path_clear(path: list[Point], start: Point, start_heading: float | None,
         along = math.atan2(b[1] - a[1], b[0] - a[0])
         least = margin
         if i == 0:
-            least = min(margin, outline_gap(a, along if facing is None else facing, shapes)) - 1e-6
+            least = min(margin, outline_gap(a, along if facing is None else facing, near_shapes)) - 1e-6
         checks: list[tuple[Point, float]] = []
         if facing is not None:
             turn = wrap_angle(along - facing)
@@ -207,10 +259,14 @@ def path_clear(path: list[Point], start: Point, start_heading: float | None,
             budget[0] -= len(checks)
             if budget[0] < 0:
                 return -1
-        if any(outline_gap(p, h, shapes) < least for p, h in checks):
+        if any(outline_gap(p, h, near_shapes) < least for p, h in checks):
             return i
         facing = along
     return None
+
+
+_NEIGHBORS = tuple((di, dj, CELL * math.hypot(di, dj)) for di in (-1, 0, 1) for dj in (-1, 0, 1) if (di, dj) != (0, 0))
+_DEFAULT_CELL = CELL
 
 
 def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
@@ -227,6 +283,8 @@ def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
     y0 = min(start[1], goal[1]) - MARGIN
     width = int((max(start[0], goal[0]) + MARGIN - x0) / CELL) + 1
     height = int((max(start[1], goal[1]) + MARGIN - y0) / CELL) + 1
+    x_coords = [x0 + i * CELL for i in range(width)]
+    y_coords = [y0 + j * CELL for j in range(height)]
 
     def cell_of(p: Point) -> Cell:
         return (int(round((p[0] - x0) / CELL)), int(round((p[1] - y0) / CELL)))
@@ -244,12 +302,31 @@ def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
     else:
         for shape in shapes:
             bx0, by0, bx1, by1 = shape.bounds()
-            lo = cell_of((bx0 - inflate, by0 - inflate))
-            hi = cell_of((bx1 + inflate, by1 + inflate))
-            for i in range(max(lo[0], 0), min(hi[0], width - 1) + 1):
-                for j in range(max(lo[1], 0), min(hi[1], height - 1) + 1):
-                    if shape.clearance(centre((i, j))) < inflate:
-                        blocked.add((i, j))
+            i_lo = max(int(round((bx0 - inflate - x0) / CELL)), 0)
+            i_hi = min(int(round((bx1 + inflate - x0) / CELL)), width - 1)
+            j_lo = max(int(round((by0 - inflate - y0) / CELL)), 0)
+            j_hi = min(int(round((by1 + inflate - y0) / CELL)), height - 1)
+            if isinstance(shape, Circle):
+                sx, sy, sr = shape.x, shape.y, shape.r
+                thresh = sr + inflate
+                thresh2 = thresh * thresh + 1e-12
+                for i in range(i_lo, i_hi + 1):
+                    dx = x_coords[i] - sx
+                    dx2 = dx * dx
+                    if dx2 >= thresh2:
+                        continue
+                    for j in range(j_lo, j_hi + 1):
+                        if (i, j) in blocked:
+                            continue
+                        dy = y_coords[j] - sy
+                        if dx2 + dy * dy < thresh2 and math.hypot(dx, dy) - sr < inflate:
+                            blocked.add((i, j))
+            else:
+                for i in range(i_lo, i_hi + 1):
+                    cx = x_coords[i]
+                    for j in range(j_lo, j_hi + 1):
+                        if (i, j) not in blocked and shape.clearance((cx, y_coords[j])) < inflate:
+                            blocked.add((i, j))
         if marked is not None:
             marked["cells"] = set(blocked)
     blocked.update(cell_of(p) for p in avoid)
@@ -261,13 +338,15 @@ def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
     # Beyond that disc the way out goes on through the cells joined to it, up to ESCAPE away, until a free
     # cell: the disc alone could end inside the zones of other shapes and trap us (run 20261115-023855).
     if here_clear < inflate:
+        close_reach = here_clear + max(inflate, ESCAPE) + 1e-9
+        close_shapes = [s for s in shapes if s.clearance(start) < close_reach]
         reach = int(inflate / CELL) + 1
         disc = []
         for i in range(start_cell[0] - reach, start_cell[0] + reach + 1):
             for j in range(start_cell[1] - reach, start_cell[1] + reach + 1):
                 c = centre((i, j))
                 if distance(c, start) <= inflate and all(
-                    s.clearance(c) >= here_clear for s in shapes
+                    s.clearance(c) >= here_clear for s in close_shapes
                 ):
                     blocked.discard((i, j))
                     disc.append((i, j))
@@ -282,23 +361,50 @@ def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
                     out.add(nb)
                     c = centre(nb)
                     if nb in blocked and distance(c, start) <= ESCAPE and all(
-                        s.clearance(c) >= here_clear for s in shapes
+                        s.clearance(c) >= here_clear for s in close_shapes
                     ):
                         blocked.discard(nb)
                         todo.append(nb)
     blocked.discard(start_cell)  # we are already here, so we must be able to leave
     goal_cell = cell_of(goal)
     if goal_cell in blocked:
-        free = [
-            (i, j) for i in range(width) for j in range(height) if (i, j) not in blocked
-        ]
-        goal_cell = min(free, key=lambda c: (distance(centre(c), goal), c))
+        gi, gj = goal_cell
+        gx, gy = goal
+        max_r = max(gi, width - 1 - gi, gj, height - 1 - gj)
+        free = []
+        best_d = math.inf
+        limit_r = max_r
+        extra = CELL if near_side else 0.0
+        r = 1
+        while r <= limit_r:
+            i0, i1 = max(0, gi - r), min(width - 1, gi + r)
+            j0, j1 = max(0, gj - r), min(height - 1, gj + r)
+            ring_cells = []
+            for j in (gj - r, gj + r):
+                if 0 <= j < height:
+                    for i in range(i0, i1 + 1):
+                        if (i, j) not in blocked:
+                            ring_cells.append((i, j))
+            for i in (gi - r, gi + r):
+                if 0 <= i < width:
+                    for j in range(max(0, gj - r + 1), min(height - 1, gj + r - 1) + 1):
+                        if (i, j) not in blocked:
+                            ring_cells.append((i, j))
+            if ring_cells:
+                free.extend(ring_cells)
+                ring_best = min(math.hypot(x_coords[i] - gx, y_coords[j] - gy) for i, j in ring_cells)
+                if ring_best < best_d:
+                    best_d = ring_best
+                    limit_r = min(max_r, int(math.ceil((best_d + extra) / CELL)) + 2)
+            r += 1
+        goal_cell = min(free, key=lambda c: (math.hypot(x_coords[c[0]] - gx, y_coords[c[1]] - gy), c))
         if near_side:
             # The free cells around a person form a ring, all almost as close to the
             # goal. Take the one on our side, or the path end jumps around the person.
-            nearest = distance(centre(goal_cell), goal)
-            ring = [c for c in free if distance(centre(c), goal) <= nearest + CELL]
-            goal_cell = min(ring, key=lambda c: (distance(centre(c), start), c))
+            nearest = math.hypot(x_coords[goal_cell[0]] - gx, y_coords[goal_cell[1]] - gy)
+            ring = [c for c in free if math.hypot(x_coords[c[0]] - gx, y_coords[c[1]] - gy) <= nearest + CELL]
+            start_x, start_y = start
+            goal_cell = min(ring, key=lambda c: (math.hypot(x_coords[c[0]] - start_x, y_coords[c[1]] - start_y), c))
 
     def way_to(cell: Cell) -> list[Point]:
         path = [cell]
@@ -307,36 +413,50 @@ def _grid_path(start: Point, goal: Point, shapes: list[Shape], near_side: bool,
         return [centre(c) for c in reversed(path[:-1])]  # drop the start cell
 
     # A* search. Steps go to the 8 neighbours. A diagonal step needs both side cells free.
+    neighbors = _NEIGHBORS if CELL == _DEFAULT_CELL else tuple(
+        (di, dj, CELL * math.hypot(di, dj)) for di in (-1, 0, 1) for dj in (-1, 0, 1) if (di, dj) != (0, 0)
+    )
+    goal_cx, goal_cy = centre(goal_cell)
+    goal_x, goal_y = goal
     came_from: dict[Cell, Cell] = {}
     cost = {start_cell: 0.0}
-    frontier = [(distance(start, centre(goal_cell)), start_cell)]
+    frontier = [(math.hypot(start[0] - goal_cx, start[1] - goal_cy), start_cell)]
     best = start_cell  # the reached cell nearest to the goal, for toward
+    best_dist = math.hypot(x_coords[best[0]] - goal_x, y_coords[best[1]] - goal_y) if inside(best) else distance(centre(best), goal)
     # Toward the goal, not round the houses: only cells whose way is no longer than the goal is far
     # (the recorded case found a cell 0.9 m from the operator, but over a 4.8 m detour out of view).
     detour = distance(start, goal)
+    closed: set[Cell] = set()
     while frontier:
         _, current = heapq.heappop(frontier)
         if current == goal_cell:
             return way_to(current)
-        if cost[current] <= detour and distance(centre(current), goal) < distance(centre(best), goal):
-            best = current  # the cost of a popped cell is final (the guess never overestimates)
-        for di in (-1, 0, 1):
-            for dj in (-1, 0, 1):
-                nxt = (current[0] + di, current[1] + dj)
-                if (di, dj) == (0, 0) or not inside(nxt) or nxt in blocked:
-                    continue
-                if di and dj and ((current[0] + di, current[1]) in blocked
-                                  or (current[0], current[1] + dj) in blocked):  # fmt: skip
-                    continue
-                new_cost = cost[current] + CELL * math.hypot(di, dj)
-                if new_cost < cost.get(nxt, math.inf):
-                    cost[nxt] = new_cost
-                    came_from[nxt] = current
-                    guess = new_cost + distance(centre(nxt), centre(goal_cell))
-                    heapq.heappush(frontier, (guess, nxt))
+        if current in closed:
+            continue
+        closed.add(current)
+        cur_cost = cost[current]
+        if cur_cost <= detour:
+            cd = math.hypot(x_coords[current[0]] - goal_x, y_coords[current[1]] - goal_y)
+            if cd < best_dist:
+                best = current  # the cost of a popped cell is final (the guess never overestimates)
+                best_dist = cd
+        ci, cj = current
+        for di, dj, step_cost in neighbors:
+            ni, nj = ci + di, cj + dj
+            nxt = (ni, nj)
+            if not (0 <= ni < width and 0 <= nj < height) or nxt in blocked or nxt in closed:
+                continue
+            if di and dj and ((ni, cj) in blocked or (ci, nj) in blocked):
+                continue
+            new_cost = cur_cost + step_cost
+            if new_cost < cost.get(nxt, math.inf):
+                cost[nxt] = new_cost
+                came_from[nxt] = current
+                guess = new_cost + math.hypot(x_coords[ni] - goal_cx, y_coords[nj] - goal_cy)
+                heapq.heappush(frontier, (guess, nxt))
     # The search ran out: every cell we can reach was visited, and best is the nearest to the goal.
     if toward is not None:
-        gain = distance(start, goal) - distance(centre(best), goal)
+        gain = distance(start, goal) - best_dist
         toward["path"] = way_to(best) if best != start_cell and gain >= TOWARD_GAIN else None
     return None
 
@@ -427,6 +547,18 @@ def _heading_to(robot: Robot, point: Point) -> float:
     return math.atan2(point[1] - robot.y, point[0] - robot.x)
 
 
+def _compute_full_free(look_ahead: float, free_step: float) -> float:
+    free = 0.0
+    while free < look_ahead:
+        free += free_step
+    return free
+
+
+_DEFAULT_LOOK_AHEAD = LOOK_AHEAD
+_DEFAULT_FREE_STEP = FREE_STEP
+_FULL_FREE = _compute_full_free(LOOK_AHEAD, FREE_STEP)
+
+
 def free_ahead(robot: Robot, shapes: list[Shape], heading: float, outline: bool = False) -> float:
     """How far the robot can roll straight on in this heading before it gets too close.
 
@@ -434,25 +566,49 @@ def free_ahead(robot: Robot, shapes: list[Shape], heading: float, outline: bool 
     along a wall or away from something we are already close to (like the planner).
     With outline, a shape the circle flags still counts only if the real outline gets that close.
     """
+    rx, ry = robot.x, robot.y
+    cos_h, sin_h = math.cos(heading), math.sin(heading)
+    limit = hmc_world.ROBOT_RADIUS + STOP_MARGIN
+    max_reach = LOOK_AHEAD + FREE_STEP + limit + 1e-9
+    active = []
+    for shape in shapes:
+        if isinstance(shape, Circle):
+            dx, dy = shape.x - rx, shape.y - ry
+            if dx * cos_h + dy * sin_h <= -1e-9:
+                continue  # behind the robot along this ray: rolling ahead moves away
+            if abs(-dx * sin_h + dy * cos_h) - shape.r > limit + 1e-9:
+                continue  # outside the swept corridor of width limit
+            now = math.hypot(dx, dy) - shape.r
+            if now <= max_reach:
+                active.append((shape, now, True))
+        else:
+            now = shape.clearance((rx, ry))
+            if now <= max_reach:
+                active.append((shape, now, False))
+    if not active:
+        if LOOK_AHEAD == _DEFAULT_LOOK_AHEAD and FREE_STEP == _DEFAULT_FREE_STEP:
+            return _FULL_FREE
+        return _compute_full_free(LOOK_AHEAD, FREE_STEP)
+
     free = 0.0
-    here = [s.clearance(robot.pos) for s in shapes]
-    body_now: dict[int, float] = {}  # outline gap now, per shape, worked out only when needed
+    body_now: dict[int, float] = {}  # outline gap now, per active shape, worked out only when needed
     while free < LOOK_AHEAD:
-        x = robot.x + math.cos(heading) * (free + FREE_STEP)
-        y = robot.y + math.sin(heading) * (free + FREE_STEP)
-        for k, (shape, now) in enumerate(zip(shapes, here)):
-            there = shape.clearance((x, y))
-            if there <= hmc_world.ROBOT_RADIUS + STOP_MARGIN and there < now:
+        step = free + FREE_STEP
+        x = rx + cos_h * step
+        y = ry + sin_h * step
+        for k, (shape, now, is_circle) in enumerate(active):
+            there = (math.hypot(x - shape.x, y - shape.y) - shape.r) if is_circle else shape.clearance((x, y))
+            if there <= limit and there < now:
                 if not outline:
                     return free
                 # The circle around the robot is too close; the real outline may still pass
                 # (a side of the square beside a door post). It decides, by the same rule.
                 if k not in body_now:
-                    body_now[k] = outline_gap(robot.pos, heading, [shape])
+                    body_now[k] = outline_gap((rx, ry), heading, [shape])
                 body = outline_gap((x, y), heading, [shape])
                 if body <= STOP_MARGIN and body < body_now[k]:
                     return free
-        free += FREE_STEP
+        free = step
     return free
 
 

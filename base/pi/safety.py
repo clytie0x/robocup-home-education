@@ -110,10 +110,13 @@ def must_stop(points_base, v, w, p, cycle=CYCLE):
     x, y = pts[:, 0], pts[:, 1]
     if v > 0:
         ahead = x - FRONT
-        corner = (x > CORNERS) & (numpy.abs(y) < p["robot_half_width"]) & (footprint.body_gap(pts, 0.0, 0.0, 0.0) > 0)
-        front = (ahead > 0) | corner  # ahead of the front edge, or in a cut corner in front
-        if numpy.any(front & (ahead < v * cycle + braking_distance(v, p, margin=clearance(p)))
-                     & (numpy.abs(y) < p["robot_half_width"] + SIDE_MARGIN)):
+        abs_y = numpy.abs(y)
+        limit = v * cycle + braking_distance(v, p, margin=clearance(p))
+        in_band = (ahead < limit) & (abs_y < p["robot_half_width"] + SIDE_MARGIN)
+        if numpy.any(in_band & (ahead > 0)):
+            return True
+        corner_cand = in_band & (ahead <= 0) & (x > CORNERS) & (abs_y < p["robot_half_width"])
+        if numpy.any(corner_cand) and numpy.any(footprint.body_gap(pts[corner_cand], 0.0, 0.0, 0.0) > 0):
             return True
     return bool(w != 0 and not footprint.sweep_clear(pts, run_on_poses(v, w, p, cycle)))
 

@@ -240,7 +240,7 @@ class RealSenses:
         if accept is not None and look and not accept(look):
             return "the person in view does not look like the operator"
         self.tracker = self._new_tracker()
-        self.tracker.update(scan, now, lock_at=c)
+        self.tracker.update(scan, now, lock_at=c, people=cands)
         self._last_now = now
         if look is None:
             self.enrol_how = "lidar track, camera crop had no look"
@@ -263,7 +263,7 @@ class RealSenses:
         self.enrol_how = "lidar track, camera saw 0 people, %d lidar leg%s, nearest ahead" % (
             len(cands), "" if len(cands) == 1 else "s")
         self.tracker = self._new_tracker()
-        self.tracker.update(scan, now, lock_at=c)
+        self.tracker.update(scan, now, lock_at=c, people=cands)
         self._last_now = now
         return geometry.base_to_odom(self._base(c), self._pose), None
 
@@ -288,7 +288,7 @@ class RealSenses:
         self.tracker.predict(v, w, dt)
         if self.locked:
             predicted, last_fix = self.tracker.pos, self.tracker.seen_at
-            pos = self.tracker.update(scan, now)  # coasts (no fix) up to track_coast_max
+            pos = self.tracker.update(scan, now, people=cands)  # coasts (no fix) up to track_coast_max
             fixed = pos is not None and self.tracker.seen_at == now
             if fixed and (not self._fix_ok(now, pos, predicted, last_fix, cands, score) or self._is_furniture(pos)):
                 self.tracker = self._new_tracker()  # lost: only a camera look can lock again (rule 4)
@@ -324,7 +324,7 @@ class RealSenses:
                     self._unsure_at = now  # the operator is in that object, maybe not alone
                     self.why = "no re-lock: merged"
                     break
-                self.tracker.update(scan, now, lock_at=c)
+                self.tracker.update(scan, now, lock_at=c, people=cands)
                 look, look_light, op_colour = l, person[3], person[4]
                 break
 

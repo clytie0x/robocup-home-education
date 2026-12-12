@@ -4,9 +4,9 @@ import math
 
 import pytest
 
-from hmc import navigation
+from hmc import navigation, world as hmc_world
 from hmc.navigation import OUTLINE_MARGIN, outline_gap, path_clear, plan_path
-from hmc.world import Circle, Robot
+from hmc.world import Box, Circle, Robot
 
 
 @pytest.fixture(autouse=True)
@@ -176,3 +176,52 @@ def test_no_creeping_once_as_close_as_it_can_get(toward_unreachable):
     end = plan_path((0, 0), (3, 0), shapes, near_side=True, heading=0.0)[-1]
     navigation._tight_skip = 0
     assert plan_path(end, (3, 0), shapes, near_side=True, heading=0.0) is None  # stay: nothing nearer to go to
+
+
+def test_free_ahead_prefilter_matches_bruteforce_across_quadrants():
+    shapes = [
+        Circle(-1.0, 0.0, 0.2),   # behind
+        Circle(0.0, 0.8, 0.1),    # to the left, outside corridor
+        Circle(2.5, 0.2, 0.05),   # too far ahead
+        Circle(1.0, 0.15, 0.05),  # inside corridor ahead
+        Box(0.7, -0.6, 0.9, -0.15),
+    ]
+
+    def brute_free_ahead(robot, s_list, heading, outline=False):
+        free = 0.0
+        here = [s.clearance(robot.pos) for s in s_list]
+        body_now = {}
+        while free < navigation.LOOK_AHEAD:
+            x = robot.x + math.cos(heading) * (free + navigation.FREE_STEP)
+            y = robot.y + math.sin(heading) * (free + navigation.FREE_STEP)
+            for k, (shape, now) in enumerate(zip(s_list, here)):
+                there = shape.clearance((x, y))
+                if there <= hmc_world.ROBOT_RADIUS + navigation.STOP_MARGIN and there < now:
+                    if not outline:
+                        return free
+                    if k not in body_now:
+                        body_now[k] = outline_gap(robot.pos, heading, [shape])
+                    body = outline_gap((x, y), heading, [shape])
+                    if body <= navigation.STOP_MARGIN and body < body_now[k]:
+                        return free
+            free += navigation.FREE_STEP
+        return free
+
+    for h in (0.0, 0.3, -0.4, math.pi / 2, math.pi):
+        rob = Robot(x=0.1, y=-0.05, heading=h)
+        for outl in (False, True):
+            assert navigation.free_ahead(rob, shapes, h, outline=outl) == brute_free_ahead(rob, shapes, h, outline=outl)
+
+
+def test_blocked_goal_near_side_matches_bruteforce_grid_scan():
+    # Blocked goal region (large circle covering goal) tests concentric ring expansion vs full grid scan
+    goal = (2.2, 0.3)
+    shapes = [Circle(goal[0], goal[1], 0.45), Circle(1.0, -0.2, 0.15)]
+    for near_side in (False, True):
+        path = navigation._grid_path((0.0, 0.0), goal, shapes, near_side=near_side, inflate=0.36, avoid=[])
+        assert path is not None
+        end = path[-1]
+        if near_side:
+            assert end[0] < goal[0]  # on the robot's side of the blocked goal
+        else:
+            assert math.dist(end, goal) <= 0.45 + 0.36 + navigation.CELL

@@ -8,7 +8,6 @@ import math
 
 import numpy as np
 
-import geometry
 import lidar
 import params
 
@@ -18,8 +17,13 @@ SURFACE_GAP = 0.10  # m, neighbouring returns closer than this are taken to be o
 
 def points(scan, p):
     """lidar.usable points of a scan as an (N, 2) array in the base frame."""
-    xy = [geometry.lidar_to_base((m * math.cos(math.radians(deg)), m * math.sin(math.radians(deg))), p) for deg, m in lidar.usable(scan)]
-    return np.array(xy, dtype=float).reshape(-1, 2)
+    pts = lidar.usable(scan)
+    if not pts:
+        return np.empty((0, 2), dtype=float)
+    arr = np.asarray(pts, dtype=float)
+    rad = np.deg2rad(arr[:, 0])
+    r = arr[:, 1]
+    return np.column_stack((r * np.cos(rad) + p["lidar_x"], r * np.sin(rad)))
 
 
 def tangents(pts):
@@ -58,13 +62,14 @@ def _closest(moved, fixed, along, half=SURFACE_GAP / 2):
     side (one value or one per fixed return). Matching to the returns themselves (3.5 cm apart at
     2 m) pulls small steps toward zero along walls.
     """
-    d2 = ((moved[:, None, :] - fixed[None, :, :]) ** 2).sum(axis=2)
-    index = d2.argmin(axis=1)
+    index = ((fixed * fixed).sum(axis=1) - 2.0 * (moved @ fixed.T)).argmin(axis=1)
     q, u = fixed[index], along[index]
     h = half[index] if np.ndim(half) else half
-    s = np.clip(((moved - q) * u).sum(axis=1), -h, h)
+    diff = moved - q
+    s = np.clip(diff[:, 0] * u[:, 0] + diff[:, 1] * u[:, 1], -h, h)
     target = q + s[:, None] * u
-    return target, np.hypot(*(moved - target).T)
+    dt = moved - target
+    return target, np.hypot(dt[:, 0], dt[:, 1])
 
 
 def _best_rotation(src, dst):
@@ -76,22 +81,7 @@ def _best_rotation(src, dst):
     return r, cd - r @ cs
 
 
-def match(before, after, p=None, guess=(0.0, 0.0, 0.0), iterations=60, max_points=None):
-    """(dx, dy, dyaw, agree): the motion, and the share of points that agree within AGREE.
-
-    guess is a starting motion; ICP only finds the nearest fit, so a big turn needs one.
-    dyaw is returned within 180 deg of the guessed yaw, not wrapped to +-180 deg.
-    max_points: match at most this many returns of each scan (every k-th), for speed. The surface
-    lines of `before` come from all its returns first, and each kept return's line reaches over the
-    returns it replaces: thinned returns stand too far apart to be one surface, and matching to bare
-    returns pulls the motion toward zero (all the more the further the walls).
-    Raises ValueError when a scan has fewer than 20 usable points or they do not overlap.
-    """
-    p = p or params.load()
-    fixed, moving = points(before, p), points(after, p)
-    if len(fixed) < 20 or len(moving) < 20:
-        raise ValueError("too few usable points: %d and %d" % (len(fixed), len(moving)))
-    along = tangents(fixed)
+def _match_prepared(fixed, moving, along, guess, iterations, max_points):
     half = SURFACE_GAP / 2
     if max_points:
         keep = np.arange(0, len(fixed), math.ceil(len(fixed) / max_points))
@@ -122,6 +112,24 @@ def match(before, after, p=None, guess=(0.0, 0.0, 0.0), iterations=60, max_point
     return float(t[0]), float(t[1]), turned, float((dist < AGREE).mean())
 
 
+def match(before, after, p=None, guess=(0.0, 0.0, 0.0), iterations=60, max_points=None):
+    """(dx, dy, dyaw, agree): the motion, and the share of points that agree within AGREE.
+
+    guess is a starting motion; ICP only finds the nearest fit, so a big turn needs one.
+    dyaw is returned within 180 deg of the guessed yaw, not wrapped to +-180 deg.
+    max_points: match at most this many returns of each scan (every k-th), for speed. The surface
+    lines of `before` come from all its returns first, and each kept return's line reaches over the
+    returns it replaces: thinned returns stand too far apart to be one surface, and matching to bare
+    returns pulls the motion toward zero (all the more the further the walls).
+    Raises ValueError when a scan has fewer than 20 usable points or they do not overlap.
+    """
+    p = p or params.load()
+    fixed, moving = points(before, p), points(after, p)
+    if len(fixed) < 20 or len(moving) < 20:
+        raise ValueError("too few usable points: %d and %d" % (len(fixed), len(moving)))
+    return _match_prepared(fixed, moving, tangents(fixed), guess, iterations, max_points)
+
+
 def scan_shift(before, after, p=None, guess=(0.0, 0.0, 0.0)):
     """(dx, dy, dyaw) of the base from scan `before` to scan `after`; see match()."""
     return match(before, after, p, guess)[:3]
@@ -134,14 +142,16 @@ def scan_match(reference, scan, guess=(0.0, 0.0, 0.0), p=None):
     direction (two parallel walls: the match says nothing along them), near 0 when the directions
     spread evenly (a room with corners)."""
     p = p or params.load()
-    dx, dy, dyaw, share = match(reference, scan, p, guess, max_points=120)
     fixed, moving = points(reference, p), points(scan, p)
+    if len(fixed) < 20 or len(moving) < 20:
+        raise ValueError("too few usable points: %d and %d" % (len(fixed), len(moving)))
     along = tangents(fixed)
+    dx, dy, dyaw, share = _match_prepared(fixed, moving, along, guess, iterations=60, max_points=120)
     c, s = math.cos(dyaw), math.sin(dyaw)
     moved = moving[::math.ceil(len(moving) / 120)] @ np.array([[c, -s], [s, c]]).T + (dx, dy)
-    d2 = ((moved[:, None, :] - fixed[None, :, :]) ** 2).sum(axis=2)
-    index = d2.argmin(axis=1)
-    u = along[index[d2[np.arange(len(moved)), index] < AGREE ** 2]]
+    index = ((fixed * fixed).sum(axis=1) - 2.0 * (moved @ fixed.T)).argmin(axis=1)
+    delta = moved - fixed[index]
+    u = along[index[(delta[:, 0] ** 2 + delta[:, 1] ** 2) < AGREE ** 2]]
     u = u[np.hypot(*u.T) > 0]
     if len(u) == 0:
         return dx, dy, dyaw, share, 1.0

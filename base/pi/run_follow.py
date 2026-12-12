@@ -309,9 +309,13 @@ class State:
 
 def scan_points(scan, p):
     """Usable scan points (the robot's own posts left out) as an (N, 2) base-frame array."""
-    pts = [geometry.lidar_to_base((m * math.cos(math.radians(deg)), m * math.sin(math.radians(deg))), p)
-           for deg, m in lidar.usable(scan)]
-    return numpy.array(pts, dtype=float).reshape(-1, 2)
+    pts = lidar.usable(scan)
+    if not pts:
+        return numpy.empty((0, 2), dtype=float)
+    arr = numpy.asarray(pts, dtype=float)
+    rad = numpy.deg2rad(arr[:, 0])
+    r = arr[:, 1]
+    return numpy.column_stack((r * numpy.cos(rad) + p["lidar_x"], r * numpy.sin(rad)))
 
 
 def _stop_wheels(state):
