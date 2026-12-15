@@ -2,6 +2,10 @@
 
 Wheeled base and person following on the real robot (Raspberry Pi, STM32, LiDAR, camera).
 
+- Standalone Pi 4 rebuild in development: [competition target tracking](follow/README.md).
+  Run `python -m base.follow` from the repository root. It runs offline without moving the robot.
+- The console and deployment paths below describe the previous Pi and Jetson system.
+
 - Entry points: the console on the Pi (`base/pi/console.py`, kept running by
   `base/pi/tools/run_console.sh`) and the agent on the Jetson (`base/jetson/agent.py`). The
   console starts `base/pi/run_follow.py` for a task.

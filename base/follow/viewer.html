@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="th">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>Pi 4 · ตรวจการตามคน</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101821;color:#f2f6f9;font:16px/1.55 system-ui,"Leelawadee UI",sans-serif}
+main{width:min(1120px,94%);margin:24px auto 50px}
+header,nav,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+h1,h2,p,figure{margin:0}h1{font-size:clamp(22px,3vw,32px)}h2,figcaption{font-size:16px;font-weight:600}
+small,figcaption,.muted{color:#bdcbd7}code,output,b{font:600 15px ui-monospace,Consolas,monospace}
+section,nav{background:#192735;border:1px solid #314457;border-radius:14px;padding:18px}
+.layout{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0}
+.camera{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+img,canvas{display:block;width:100%;border-radius:8px;background:#0c151e}
+img{aspect-ratio:4/3;object-fit:contain;margin-top:8px}
+canvas{margin:12px 0} .right{display:grid;gap:16px;align-content:start}
+#state{font-size:22px;color:#ffca74}
+#reason{margin:8px 0 15px;min-height:3.1em}
+.data{border-top:1px solid #364757;padding-top:10px;margin-top:8px}
+#packet{color:#62e3cc}
+button{cursor:pointer;background:#263b4f;border:1px solid #486077;color:inherit;border-radius:9px;font:inherit;padding:8px 16px}
+button:hover{background:#355169}button:focus-visible,input:focus-visible{outline:3px solid #ffca74}
+button:disabled{opacity:.5;cursor:default} #play{background:#69e2c8;color:#0d2631;font-weight:700}
+input{flex:1;min-width:160px;accent-color:#69e2c8;height:28px}
+#events{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+#events button{font-size:14px;padding:5px 10px}
+@media(max-width:760px){.layout{grid-template-columns:1fr}main{margin-top:12px}section,nav{padding:12px}nav{gap:8px}input{flex-basis:100%;order:-1}}
+</style>
+<main>
+<header><div><small>RASPBERRY PI 4 &nbsp; / &nbsp; COMPETITION MODE</small><h1>ตรวจการตามคน</h1></div>
+<span id="source"></span></header>
+<div class="layout">
+<section>
+<div class="row"><h2>LiDAR มุมบน</h2><small>ด้านหน้าหุ่นอยู่ด้านบน</small></div>
+<canvas id="map" width="720" height="500" aria-label="ตำแหน่งคนและจุดสะท้อนจาก LiDAR"></canvas>
+<small>วงเขียวคือเป้าหมายที่ยืนยันแล้ว วงสีส้มคือกลุ่มที่ยังแยกไม่ได้</small>
+</section>
+<div class="right">
+<section class="camera">
+<figure><figcaption>ภาพสี RGB</figcaption><img id="rgb" alt="ไม่มีภาพสี"></figure>
+<figure><figcaption>ระยะ Depth</figcaption><img id="depth" alt="ไม่มีภาพระยะ"></figure>
+</section>
+<section>
+<div class="row"><b id="state"></b><code id="packet"></code></div>
+<p id="reason"></p>
+<div class="row data"><span>ความเร็วที่คำนวณได้</span><output id="speed"></output></div>
+<div class="row data"><span>อัตราการเลี้ยว</span><output id="turn"></output></div>
+</section>
+</div>
+</div>
+<nav aria-label="เล่นข้อมูลย้อนหลัง">
+<button id="prev" aria-label="เฟรมก่อนหน้า">‹</button>
+<button id="play">เล่น</button>
+<button id="next" aria-label="เฟรมถัดไป">›</button>
+<input id="seek" type="range" min="0" value="0" aria-label="เลือกเฟรม">
+<output id="time"></output>
+</nav>
+<div id="events" aria-label="ไปยังเหตุการณ์"></div>
+</main>
+<script>
+const run=/*RUN_DATA*/, frames=run.frames, $=id=>document.getElementById(id);
+const reasons={
+ hold_still:"รอคนเดียวในพื้นที่เลือกเป้าหมายให้ครบ 2 วินาที",locked:"ยืนยันเป้าหมายแล้ว รอเริ่มเดิน",
+ waiting_for_departure:"รอให้เป้าหมายเริ่มเดิน",confirmed:"ยืนยันว่าเป็นเป้าหมายเดิม",
+ confirming:"หยุดรอยืนยันคนเดิมให้ครบ 3 รอบ",merged_cluster:"กลุ่มขาซ้อนกัน ต้องเลือกเป้าหมายใหม่",
+ no_continuity:"ตำแหน่งขาดความต่อเนื่อง ต้องเลือกเป้าหมายใหม่",lookalike:"พบคนคล้ายกัน ต้องเลือกใหม่",
+ depth_obstacle:"พบสิ่งกีดขวางจากกล้อง Depth",depth_blind:"ข้อมูล Depth ไม่พอยืนยันว่าทางว่าง",
+ lidar_obstacle:"พบสิ่งกีดขวางในระยะหยุด",camera_missing:"กล้องขาดภาพ",wheel_fault:"ล้อรายงานข้อผิดพลาด",
+ blocked_or_crossing:"รอให้คนเดินผ่านหรือทางว่าง",emergency_stop:"หยุดฉุกเฉิน"
+};
+$("source").textContent=(run.source==="synthetic"?"ข้อมูลจำลอง":"ข้อมูลย้อนหลัง")+" · ไม่มีการส่งคำสั่งไปยังล้อ";
+const last=frames.length-1, slider=$("seek"), c=$("map").getContext("2d");
+slider.max=last;
+let pos=0,timer;
+function map(frame){
+ c.clearRect(0,0,720,500);
+ c.strokeStyle="#263b4e";c.fillStyle="#9caebf";c.font="17px monospace";
+ for(let i=0;i<=4;i++){
+   c.beginPath();c.arc(360,444,i*100,0,Math.PI*2);c.stroke();
+   if(i)c.fillText(i+" m",394,439-i*100);
+ }
+ c.setLineDash([5,6]);c.strokeRect(330,294,60,50);c.setLineDash([]);
+ c.fillStyle="#ffbe6030";c.beginPath();c.arc(360,444,frame.radius*100,0,Math.PI*2);c.fill();
+ c.fillStyle="#9cbed9";for(const [x,y] of frame.points)c.fillRect(358-100*y,442-100*x,4,4);
+ for(const [x,y,known] of frame.people){
+   c.strokeStyle=known?"#cae5fc":"#ffba58";c.lineWidth=3;
+   c.beginPath();c.arc(360-100*y,444-100*x,20,0,Math.PI*2);c.stroke();
+ }
+ if(frame.target){
+   const [x,y]=frame.target;c.strokeStyle="#62e3cc";c.lineWidth=4;
+   c.beginPath();c.moveTo(360,444);c.lineTo(360-100*y,444-100*x);c.stroke();
+   c.beginPath();c.arc(360-100*y,444-100*x,27,0,Math.PI*2);c.stroke();
+ }
+ c.lineWidth=1;c.fillStyle="#e6eff6";c.beginPath();c.moveTo(360,420);c.lineTo(339,462);c.lineTo(381,462);c.fill();
+}
+function show(i){
+ pos=Math.max(0,Math.min(last,i));slider.value=pos;
+ const f=frames[pos], why=f.obstacle||f.reason;
+ $("prev").disabled=pos===0;$("next").disabled=pos===last;
+ $("time").textContent=(f.time-frames[0].time).toFixed(2)+" s  ·  "+(pos+1)+"/"+frames.length;
+ $("state").textContent=f.state;$("state").style.color=f.state==="FOLLOW"?"#62e3cc":"#ffca74";
+ $("packet").textContent=f.packet;$("reason").textContent=reasons[why]||why;
+ $("speed").textContent=f.v.toFixed(3)+" m/s";$("turn").textContent=f.w.toFixed(3)+" rad/s";
+ for(const key of ["rgb","depth"]){
+   const caption=key==="rgb"?"ภาพสี":"ภาพระยะ";
+   $(key).alt=f[key]?caption:"ไม่มี"+caption;
+   if(f[key])$(key).src="data:image/jpeg;base64,"+f[key];else $(key).removeAttribute("src");
+ }
+ map(f);
+}
+function pause(){clearTimeout(timer);timer=null;$("play").textContent="เล่น"}
+function jump(i){pause();show(i)}
+function advance(){
+ if(pos===last){pause();return}
+ timer=setTimeout(()=>{show(pos+1);advance()},Math.max(25,1000*(frames[pos+1].time-frames[pos].time)));
+}
+$("play").onclick=()=>{if(timer){pause();return}if(pos===last)show(0);$("play").textContent="พัก";advance()};
+$("prev").onclick=()=>jump(pos-1);$("next").onclick=()=>jump(pos+1);slider.oninput=()=>jump(+slider.value);
+frames.forEach((f,i)=>{
+ const held=f.state==="FOLLOW" && f.packet==="S#";
+ if(i && frames[i-1].state===f.state && frames[i-1].obstacle===f.obstacle && (!held || frames[i-1].packet==="S#"))return;
+ const b=document.createElement("button");b.textContent=(f.time-frames[0].time).toFixed(1)+"s · "+(held?"STOP":f.state);
+ b.onclick=()=>jump(i);$("events").append(b);
+});
+show(0);
+</script>
+</html>

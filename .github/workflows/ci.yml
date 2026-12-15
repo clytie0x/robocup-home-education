@@ -42,6 +42,8 @@ jobs:
         run: pip install -r base/pi/requirements.txt -r base/jetson/requirements.txt scipy pytest hypothesis ruff  # scipy: the arm's IK; hypothesis: the *_properties.py and test_firmware_link.py tests
       - name: One quote style (ruff.toml)
         run: python -m ruff check .
+      - name: Pi person tracking (offline)
+        run: python -m pytest -q base/follow
       - name: base/pi
         working-directory: base/pi
         run: python -m pytest -q
